@@ -1,251 +1,217 @@
 /**
  * @file ssd16xx.c
- * @brief Generic driver for SSD1680/SSD1681 based B/W e-paper displays
+ * @brief SSD1680 / SSD1681 控制器实现。
  *
- * Supports panels: 1.54", 2.13", 2.66", 2.7", 2.9", 3.7", 4.2"
- * All use same controller with different resolutions.
+ * 本文件不认识任何面板型号，也不出现引脚号。
  */
 
-#include "../epaper_common.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
+#include "ssd16xx.h"
+
 #include "esp_log.h"
-#include <string.h>
 
 static const char *TAG = "ssd16xx";
 
-/*=============================================================================
- * Initialization
- *============================================================================*/
+/** 全刷 / 局刷的 BUSY 超时上限；快刷（B4）会按 tp_sum 单独计算 */
+#define SS16XX_BUSY_TIMEOUT_MS 4000u
 
-esp_err_t ssd16xx_init(epd_device_t *dev)
+/* ── 内部小工具 ─────────────────────────────────────────────────── */
+
+static inline esp_err_t cmd(epd_device_t *dev, uint8_t c, const uint8_t *d, size_t n)
 {
-    epd_spi_t *spi = epd_get_spi(dev);
-    uint16_t w = epd_get_width(dev);
-    uint16_t h = epd_get_height(dev);
-
-    ESP_LOGI(TAG, "Init SSD16xx panel: %dx%d", w, h);
-
-    RESET(spi);
-    vTaskDelay(pdMS_TO_TICKS(10));
-    WAIT(dev);
-
-    CMD(spi, 0x12);  // SWRESET
-    WAIT(dev);
-
-    CMD(spi, 0x01);  // Driver output control
-    DATA(spi, (h - 1) & 0xFF);
-    DATA(spi, (h - 1) >> 8);
-    DATA(spi, 0x00);
-
-    CMD(spi, 0x11);  // Data entry mode
-    DATA(spi, 0x03);  // Y increment, X increment
-
-    CMD(spi, 0x44);  // Set RAM X start/end
-    DATA(spi, 0x00);
-    DATA(spi, (w / 8) - 1);
-
-    CMD(spi, 0x45);  // Set RAM Y start/end
-    DATA(spi, 0x00);
-    DATA(spi, 0x00);
-    DATA(spi, (h - 1) & 0xFF);
-    DATA(spi, (h - 1) >> 8);
-
-    CMD(spi, 0x3C);  // Border waveform
-    DATA(spi, 0x05);
-
-    CMD(spi, 0x21);  // Display update control
-    DATA(spi, 0x00);
-    DATA(spi, 0x80);
-
-    CMD(spi, 0x18);  // Temperature sensor
-    DATA(spi, 0x80);  // Internal sensor
-
-    CMD(spi, 0x4E);  // Set RAM X counter
-    DATA(spi, 0x00);
-
-    CMD(spi, 0x4F);  // Set RAM Y counter
-    DATA(spi, 0x00);
-    DATA(spi, 0x00);
-
-    WAIT(dev);
-
-    ESP_LOGI(TAG, "Panel initialized");
-    return ESP_OK;
+    return epd_spi_cmd(&dev->spi, c, d, n);
 }
 
-/*=============================================================================
- * Update Functions
- *============================================================================*/
-
-static esp_err_t ssd16xx_update_full(epd_device_t *dev)
+/**
+ * @brief 设置 RAM 窗口与写指针
+ */
+static esp_err_t window_set(epd_device_t *dev, int x, int y, int w, int h)
 {
-    epd_spi_t *spi = epd_get_spi(dev);
+    const epd_panel_desc_t *pd = dev->panel;
+    esp_err_t ret;
 
-    CMD(spi, 0x22);  // Display update control
-    DATA(spi, 0xF7);  // Full update sequence
-    CMD(spi, 0x20);  // Master activation
-    WAIT(dev);
-
-    return ESP_OK;
-}
-
-static esp_err_t ssd16xx_update_fast(epd_device_t *dev)
-{
-    epd_spi_t *spi = epd_get_spi(dev);
-
-    // Fast init sequence
-    RESET(spi);
-    vTaskDelay(pdMS_TO_TICKS(10));
-
-    CMD(spi, 0x12);  // SWRESET
-    WAIT(dev);
-
-    CMD(spi, 0x18);  // Temperature sensor
-    DATA(spi, 0x80);
-
-    CMD(spi, 0x22);  // Load temperature
-    DATA(spi, 0xB1);
-    CMD(spi, 0x20);
-    WAIT(dev);
-
-    CMD(spi, 0x1A);  // Write temperature register
-    DATA(spi, 0x64);  // 100°C for faster refresh
-    DATA(spi, 0x00);
-
-    CMD(spi, 0x22);  // Load temperature
-    DATA(spi, 0x91);
-    CMD(spi, 0x20);
-    WAIT(dev);
-
-    // Fast update sequence
-    CMD(spi, 0x22);
-    DATA(spi, 0xC7);
-    CMD(spi, 0x20);
-    WAIT(dev);
-
-    return ESP_OK;
-}
-
-static esp_err_t ssd16xx_update_partial(epd_device_t *dev)
-{
-    epd_spi_t *spi = epd_get_spi(dev);
-
-    CMD(spi, 0x3C);  // Border waveform for partial
-    DATA(spi, 0x80);
-
-    CMD(spi, 0x22);
-    DATA(spi, 0xFF);  // Partial update sequence
-    CMD(spi, 0x20);
-    WAIT(dev);
-
-    return ESP_OK;
-}
-
-esp_err_t ssd16xx_update(epd_device_t *dev, epd_update_mode_t mode)
-{
-    switch (mode) {
-        case EPD_UPDATE_FAST:
-            return ssd16xx_update_fast(dev);
-        case EPD_UPDATE_PARTIAL:
-            return ssd16xx_update_partial(dev);
-        case EPD_UPDATE_FULL:
-        default:
-            return ssd16xx_update_full(dev);
+    if ((x & 7) != 0) {
+        return ESP_ERR_INVALID_ARG;
     }
-}
-
-/*=============================================================================
- * RAM Write Functions
- *============================================================================*/
-
-esp_err_t ssd16xx_write_ram(epd_device_t *dev, const uint8_t *data, uint32_t len)
-{
-    epd_spi_t *spi = epd_get_spi(dev);
-    bool partial_ready = epd_is_partial_ready(dev);
-
-    // Reset RAM address to (0, 0)
-    CMD(spi, 0x4E);
-    DATA(spi, 0x00);
-    CMD(spi, 0x4F);
-    DATA(spi, 0x00);
-    DATA(spi, 0x00);
-
-    // Write to current RAM (0x24)
-    CMD(spi, 0x24);
-    epd_spi_write_data_bulk(spi, data, len);
-
-    // Only write to base image RAM (0x26) when setting up for partial refresh
-    // When partial_ready is true, we only update 0x24 so the display can
-    // compare old (0x26) vs new (0x24) for partial update
-    if (!partial_ready) {
-        CMD(spi, 0x4E);
-        DATA(spi, 0x00);
-        CMD(spi, 0x4F);
-        DATA(spi, 0x00);
-        DATA(spi, 0x00);
-
-        CMD(spi, 0x26);
-        epd_spi_write_data_bulk(spi, data, len);
+    if (x < 0 || y < 0 || w <= 0 || h <= 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (x + w > (int)pd->width || y + h > (int)pd->height) {
+        return ESP_ERR_INVALID_ARG;
     }
 
+    const int xs = x / 8;
+    const int xe = (x + w - 1) / 8;
+    const int ys = y;
+    const int ye = y + h - 1;
+
+    const int yptr = (pd->entry_mode & SSD16XX_ENTRY_ID_Y) ? ys : ye;
+
+    const uint8_t xa[2] = {(uint8_t)xs, (uint8_t)xe};
+    const uint8_t xc[2] = {(uint8_t)xs, 0x00};
+    const uint8_t ya[4] = {(uint8_t)(ys & 0xFF), (uint8_t)((ys >> 8) & 0x01),
+                           (uint8_t)(ye & 0xFF), (uint8_t)((ye >> 8) & 0x01)};
+    const uint8_t yc[2] = {(uint8_t)(yptr & 0xFF), (uint8_t)((yptr >> 8) & 0x01)};
+
+    ret = cmd(dev, SSD16XX_CMD_SET_RAM_X, xa, sizeof(xa));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = cmd(dev, SSD16XX_CMD_SET_RAM_Y, ya, sizeof(ya));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = cmd(dev, SSD16XX_CMD_SET_X_COUNTER, xc, sizeof(xc));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    return cmd(dev, SSD16XX_CMD_SET_Y_COUNTER, yc, sizeof(yc));
+}
+
+/* ── ops 实现 ───────────────────────────────────────────────────── */
+
+static esp_err_t ssd16xx_init(epd_device_t *dev)
+{
+    const epd_panel_desc_t *pd;
+    esp_err_t ret;
+
+    if (dev == NULL || dev->panel == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    pd = dev->panel;
+
+    epd_spi_reset(&dev->spi);
+
+    ret = cmd(dev, SSD16XX_CMD_SW_RESET, NULL, 0);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = epd_spi_wait_busy(&dev->spi, SS16XX_BUSY_TIMEOUT_MS);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    const uint8_t doc[3] = {(uint8_t)((pd->mux - 1u) & 0xFF), (uint8_t)((pd->mux - 1u) >> 8),
+                            pd->scan_dir};
+    ret = cmd(dev, SSD16XX_CMD_DRIVER_OUTPUT, doc, sizeof(doc));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = cmd(dev, SSD16XX_CMD_DATA_ENTRY, &pd->entry_mode, 1);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = cmd(dev, SSD16XX_CMD_TEMP_SENSOR, &pd->temp_sensor, 1);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    /* booster 全 0 表示沿用控制器默认，不下发 */
+    if (pd->booster[0] | pd->booster[1] | pd->booster[2] | pd->booster[3]) {
+        ret = cmd(dev, SSD16XX_CMD_BOOSTER, pd->booster, 4);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+    }
+
+    ESP_LOGI(TAG, "init %s %ux%u mux=%u scan=0x%02X entry=0x%02X", pd->name, pd->width,
+             pd->height, pd->mux, pd->scan_dir, pd->entry_mode);
     return ESP_OK;
 }
 
-esp_err_t ssd16xx_write_ram_partial(epd_device_t *dev, uint16_t x, uint16_t y,
-                                     uint16_t w, uint16_t h, const uint8_t *data)
+static esp_err_t ssd16xx_load_mode(epd_device_t *dev, const epd_mode_t *mode)
 {
-    epd_spi_t *spi = epd_get_spi(dev);
-    uint16_t panel_h = epd_get_height(dev);
+    const epd_wave_t *w;
+    esp_err_t ret;
 
-    uint16_t x_start = x / 8;
-    uint16_t x_end = x_start + w / 8 - 1;
-    uint16_t y_start = panel_h - 1 - y;
-    uint16_t y_end = y_start - h + 1;
+    if (dev == NULL || mode == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    w = mode->wave;
+    if (w == NULL) {
+        return ESP_OK; /* OTP 内建波形：无需装载 */
+    }
 
-    // Set window
-    CMD(spi, 0x44);
-    DATA(spi, x_start);
-    DATA(spi, x_end);
-
-    CMD(spi, 0x45);
-    DATA(spi, y_start & 0xFF);
-    DATA(spi, (y_start >> 8) & 0xFF);
-    DATA(spi, y_end & 0xFF);
-    DATA(spi, (y_end >> 8) & 0xFF);
-
-    // Set cursor
-    CMD(spi, 0x4E);
-    DATA(spi, x_start);
-
-    CMD(spi, 0x4F);
-    DATA(spi, y_start & 0xFF);
-    DATA(spi, (y_start >> 8) & 0xFF);
-
-    // Write RAM
-    CMD(spi, 0x24);
-    epd_spi_write_data_bulk(spi, data, (w / 8) * h);
-
-    return ESP_OK;
+    ret = cmd(dev, SSD16XX_CMD_WRITE_LUT, w->raw, EPD_LUT_BYTES);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = cmd(dev, SSD16XX_CMD_LUT_END, &w->f.eopt, 1);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = cmd(dev, SSD16XX_CMD_GATE_VOLTAGE, &w->f.vgh, 1);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    const uint8_t src[3] = {w->f.vsh1, w->f.vsh2, w->f.vsl};
+    ret = cmd(dev, SSD16XX_CMD_SOURCE_VOLTAGE, src, sizeof(src));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    return cmd(dev, SSD16XX_CMD_WRITE_VCOM, &w->f.vcom, 1);
 }
 
-/*=============================================================================
- * Power Management
- *============================================================================*/
-
-esp_err_t ssd16xx_sleep(epd_device_t *dev)
+static esp_err_t ssd16xx_refresh(epd_device_t *dev, const epd_mode_t *mode)
 {
-    epd_spi_t *spi = epd_get_spi(dev);
+    esp_err_t ret;
 
-    CMD(spi, 0x10);  // Deep sleep
-    DATA(spi, 0x01);
-    vTaskDelay(pdMS_TO_TICKS(100));
+    if (dev == NULL || mode == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
 
-    ESP_LOGI(TAG, "Panel in deep sleep");
-    return ESP_OK;
+    ret = ssd16xx_load_mode(dev, mode);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    if (mode->border != 0) {
+        ret = cmd(dev, SSD16XX_CMD_BORDER, &mode->border, 1);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+    }
+    ret = cmd(dev, SSD16XX_CMD_UPDATE_CTRL_2, &mode->update_ctrl, 1);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = cmd(dev, SSD16XX_CMD_MASTER_ACTIVATE, NULL, 0);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    return epd_spi_wait_busy(&dev->spi, SS16XX_BUSY_TIMEOUT_MS);
 }
 
-esp_err_t ssd16xx_wake(epd_device_t *dev)
+static esp_err_t ssd16xx_write_plane(epd_device_t *dev, epd_plane_t plane, int x, int y, int w,
+                                     int h, const uint8_t *buf)
 {
-    return ssd16xx_init(dev);
+    esp_err_t ret;
+
+    if (dev == NULL || buf == NULL || w <= 0 || h <= 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    ret = window_set(dev, x, y, w, h);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    const uint8_t c = (plane == EPD_PLANE_RED) ? SSD16XX_CMD_WRITE_RAM_RED
+                                               : SSD16XX_CMD_WRITE_RAM_BW;
+    const size_t bytes = (size_t)((w + 7) / 8) * (size_t)h;
+    return cmd(dev, c, buf, bytes);
 }
+
+static esp_err_t ssd16xx_sleep(epd_device_t *dev)
+{
+    const uint8_t mode = SSD16XX_SLEEP_MODE_1;
+    if (dev == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return cmd(dev, SSD16XX_CMD_DEEP_SLEEP, &mode, 1);
+}
+
+const epd_ctrl_ops_t ssd16xx_ops = {
+    .init = ssd16xx_init,
+    .load_mode = ssd16xx_load_mode,
+    .refresh = ssd16xx_refresh,
+    .write_plane = ssd16xx_write_plane,
+    .sleep = ssd16xx_sleep,
+};

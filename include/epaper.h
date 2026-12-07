@@ -1,129 +1,68 @@
+/**
+ * @file epaper.h
+ * @brief esp_epaper 的公开接口。
+ *
+ * 只放声明与不完整类型，实现细节一律在 `src/`。
+ *
+ * 用法：
+ * @code
+ *   epd_config_t cfg = EPD_CONFIG_ESP32S3_GDEY0154;
+ *   epd_device_t *dev;
+ *   ESP_ERROR_CHECK(epd_init(&dev, &cfg, &my_panel));
+ *   epd_fill(dev, 1);      // 1 = 白
+ *   epd_full(dev);         // 全刷
+ * @endcode
+ */
+
 #ifndef _EPAPER_H_
 #define _EPAPER_H_
 
-#include <stdint.h>
 #include <stdbool.h>
-#include "epaper_config.h"
+#include <stdint.h>
+
 #include "esp_err.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+#include "epaper_config.h"
+#include "epaper_panel.h"
 
-// Opaque handle
-typedef struct epd_device* epd_handle_t;
-
-// Panel info (read-only after init)
-typedef struct {
-    uint16_t width;
-    uint16_t height;
-    uint32_t buffer_size;       // In bytes
-    epd_color_mode_t color_mode;
-} epd_panel_info_t;
+/** 设备句柄：不完整类型，内部结构见 `src/epd_device.h` */
+typedef struct epd_device epd_device_t;
 
 /**
- * @brief Initialize e-paper display
- * @param config Device configuration
- * @param handle Output handle
- * @return ESP_OK on success
+ * @brief 创建并初始化一块面板。
+ *
+ * @param out   输出句柄
+ * @param cfg   引脚 / SPI 配置
+ * @param panel 面板描述。可直接传 `examples/` 里自定义的面板结构体
+ * @return `ESP_OK` / `ESP_ERR_INVALID_ARG` / `ESP_ERR_NO_MEM` / `ESP_ERR_NOT_FOUND`
  */
-esp_err_t epd_init(const epd_config_t *config, epd_handle_t *handle);
+esp_err_t epd_init(epd_device_t **out, const epd_config_t *cfg, const epd_panel_desc_t *panel);
+
+/** 释放设备。会先尝试让面板进入深度睡眠。 */
+esp_err_t epd_deinit(epd_device_t *dev);
+
+/** 填充内部帧缓冲（0 = 黑，非 0 = 白），不触发刷新。 */
+esp_err_t epd_fill(epd_device_t *dev, uint8_t color);
 
 /**
- * @brief Deinitialize e-paper display
+ * @brief 用一块 1bpp 数据整体替换帧缓冲，不触发刷新。
+ * @param buf 按行连续存放，行宽 = `(width + 7) / 8`，bit1 = 白
+ * @param len 必须等于 `stride * height`，否则返回 `ESP_ERR_INVALID_SIZE`
  */
-esp_err_t epd_deinit(epd_handle_t handle);
+esp_err_t epd_draw_bitmap(epd_device_t *dev, const uint8_t *buf, size_t len);
+
+/** 把帧缓冲全量写入面板并触发全刷。 */
+esp_err_t epd_full(epd_device_t *dev);
+
+/** 让面板进入深度睡眠（之后需重新 `epd_init`）。 */
+esp_err_t epd_sleep(epd_device_t *dev);
 
 /**
- * @brief Get panel information
+ * @brief 按名字取内置面板描述。
+ *
+ * @param name 如 `"GDEY0154D67"`
+ * @return 未注册时返回 `NULL`
  */
-esp_err_t epd_get_info(epd_handle_t handle, epd_panel_info_t *info);
+const epd_panel_desc_t *epd_panel_find(const char *name);
 
-/**
- * @brief Clear display (full white)
- */
-esp_err_t epd_clear(epd_handle_t handle);
-
-/**
- * @brief Fill display with color (0x00=black, 0xFF=white)
- */
-esp_err_t epd_fill(epd_handle_t handle, uint8_t color);
-
-/**
- * @brief Update full screen with buffer
- * @param buffer Pixel data (1 bit per pixel, MSB first)
- * @param mode Update mode (full/fast/partial)
- */
-esp_err_t epd_update(epd_handle_t handle, const uint8_t *buffer, epd_update_mode_t mode);
-
-/**
- * @brief Partial update
- * @param x Start X (must be multiple of 8)
- * @param y Start Y
- * @param w Width (must be multiple of 8)
- * @param h Height
- * @param buffer Pixel data
- */
-esp_err_t epd_update_partial(epd_handle_t handle, uint16_t x, uint16_t y, 
-                              uint16_t w, uint16_t h, const uint8_t *buffer);
-
-/**
- * @brief Set base image for partial updates
- */
-esp_err_t epd_set_base_image(epd_handle_t handle, const uint8_t *buffer);
-
-/**
- * @brief Enter deep sleep mode
- */
-esp_err_t epd_sleep(epd_handle_t handle);
-
-/**
- * @brief Wake from deep sleep
- */
-esp_err_t epd_wake(epd_handle_t handle);
-
-/**
- * @brief Check if display is busy
- */
-bool epd_is_busy(epd_handle_t handle);
-
-/**
- * @brief Wait until display is ready
- * @param timeout_ms Timeout in milliseconds (0 = infinite)
- */
-esp_err_t epd_wait_busy(epd_handle_t handle, uint32_t timeout_ms);
-
-// ============ LVGL Integration Interface ============
-
-/**
- * @brief Flush callback for LVGL
- * Call this from lv_display_set_flush_cb
- * 
- * Usage in LVGL 9:
- *   lv_display_t *disp = lv_display_create(width, height);
- *   lv_display_set_flush_cb(disp, my_flush_cb);
- *   lv_display_set_user_data(disp, epd_handle);
- * 
- * In my_flush_cb:
- *   epd_handle_t h = lv_display_get_user_data(disp);
- *   epd_lvgl_flush(h, area, px_map);
- *   lv_display_flush_ready(disp);
- */
-esp_err_t epd_lvgl_flush(epd_handle_t handle, const void *area, const uint8_t *px_map);
-
-/**
- * @brief Get framebuffer for direct LVGL rendering
- * @return Pointer to internal framebuffer
- */
-uint8_t* epd_get_framebuffer(epd_handle_t handle);
-
-/**
- * @brief Flush framebuffer to display
- */
-esp_err_t epd_flush_framebuffer(epd_handle_t handle, epd_update_mode_t mode);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif // _EPAPER_H_
+#endif /* _EPAPER_H_ */

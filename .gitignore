@@ -132,6 +132,9 @@ Temporary Items
 build/
 sdkconfig
 sdkconfig.old
+dependencies.lock
 managed_components/
 ref/
 dist/
+.audit/
+__pycache__/

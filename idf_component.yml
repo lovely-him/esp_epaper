@@ -1,5 +1,5 @@
-version: "2.0.0"
-description: "E-Paper display driver for ESP-IDF with LVGL 9 integration. Supports BW, 3-color, and 6-color panels with Floyd-Steinberg dithering."
+version: "3.0.0"
+description: "SSD1680 / SSD1681 e-paper driver for ESP-IDF with mask-based fast refresh and grayscale support."
 url: "https://github.com/tuanpmt/esp_epaper"
 repository: "https://github.com/tuanpmt/esp_epaper.git"
 documentation: "https://github.com/tuanpmt/esp_epaper/blob/master/README.md"
@@ -10,9 +10,6 @@ maintainers:
 dependencies:
   idf:
     version: ">=5.0.0"
-  lvgl/lvgl:
-    version: "^9.0.0"
-    public: true
 
 targets:
   - esp32
@@ -24,6 +21,4 @@ targets:
 license: "MIT"
 
 examples:
-  - path: examples/esp32s3_epaper_154
-  - path: examples/esp32s3_photopainter
-  - path: examples/esp32_wroom_generic
+  - path: examples/esp32s3_gdey0154d67

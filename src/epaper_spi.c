@@ -1,158 +1,190 @@
+/**
+ * @file epaper_spi.c
+ * @brief SPI 原语实现。
+ */
+
 #include "epaper_spi.h"
-#include "driver/gpio.h"
+
+#include <assert.h>
+#include <string.h>
+
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 static const char *TAG = "epd_spi";
 
-#define SPI_MAX_CHUNK_SIZE  4096  // 4KB per transfer (safe for all ESP32 variants)
+/* ── 内部小工具 ─────────────────────────────────────────────────── */
 
-esp_err_t epd_spi_init(epd_spi_t *spi, const epd_pin_config_t *pins, const epd_spi_config_t *spi_cfg)
+/** 单次传输，自动按 EPD_SPI_CHUNK 切分 */
+static esp_err_t tx(epd_spi_t *s, const void *buf, size_t len)
 {
-    // Configure GPIO pins
-    gpio_config_t io_conf = {
+    const uint8_t *p = (const uint8_t *)buf;
+
+    while (len > 0) {
+        size_t n = (len > EPD_SPI_CHUNK) ? EPD_SPI_CHUNK : len;
+        spi_transaction_t t = {
+            .length = n * 8,
+            .tx_buffer = p,
+        };
+        esp_err_t ret = spi_device_polling_transmit(s->dev, &t);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+        p += n;
+        len -= n;
+    }
+    return ESP_OK;
+}
+
+/* ── 对外接口 ───────────────────────────────────────────────────── */
+
+esp_err_t epd_spi_init(epd_spi_t *spi, const epd_config_t *cfg)
+{
+    if (spi == NULL || cfg == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    /* 所有引脚必填；配置写错了立即暴露，不要静默跳过 */
+    assert(cfg->pin_busy >= 0 && cfg->pin_rst >= 0 && cfg->pin_dc >= 0 && cfg->pin_cs >= 0);
+    assert(cfg->pin_sclk >= 0 && cfg->pin_mosi >= 0);
+    assert(cfg->spi_hz > 0);
+
+    memset(spi, 0, sizeof(*spi));
+    spi->dev = NULL;
+    spi->pin_dc = cfg->pin_dc;
+    spi->pin_cs = cfg->pin_cs;
+    spi->pin_busy = cfg->pin_busy;
+    spi->pin_rst = cfg->pin_rst;
+    spi->busy_active_high = cfg->busy_active_high;
+    spi->host = cfg->spi_host;
+
+    /* 输出引脚：DC / CS / RST —— 全部必填，无条件配置 */
+    gpio_config_t out = {
         .mode = GPIO_MODE_OUTPUT,
+        .pin_bit_mask = (1ULL << cfg->pin_dc) | (1ULL << cfg->pin_cs) | (1ULL << cfg->pin_rst),
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
-    
-    // DC, RST, CS as output
-    io_conf.pin_bit_mask = (1ULL << pins->dc) | (1ULL << pins->rst) | (1ULL << pins->cs);
-    gpio_config(&io_conf);
-    
-    // BUSY as input
-    io_conf.mode = GPIO_MODE_INPUT;
-    io_conf.pin_bit_mask = (1ULL << pins->busy);
-    gpio_config(&io_conf);
-    
-    // Store pins
-    spi->pin_dc = pins->dc;
-    spi->pin_rst = pins->rst;
-    spi->pin_busy = pins->busy;
-    spi->pin_cs = pins->cs;
-    
-    // Set initial state
-    gpio_set_level(pins->cs, 1);
-    gpio_set_level(pins->dc, 1);
-    gpio_set_level(pins->rst, 1);
-    
-    // Configure SPI bus (large buffer for big displays like 800x480)
-    spi_bus_config_t buscfg = {
-        .mosi_io_num = pins->mosi,
-        .miso_io_num = -1,  // Not used
-        .sclk_io_num = pins->sck,
+    esp_err_t ret = gpio_config(&out);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    gpio_set_level((gpio_num_t)cfg->pin_cs, 1);
+    gpio_set_level((gpio_num_t)cfg->pin_dc, 1);
+
+    /* 输入引脚：BUSY */
+    gpio_config_t in = {
+        .mode = GPIO_MODE_INPUT,
+        .pin_bit_mask = (1ULL << cfg->pin_busy),
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ret = gpio_config(&in);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    /* 总线：自建，不复用调用方的总线 */
+    spi_bus_config_t bus = {
+        .mosi_io_num = cfg->pin_mosi,
+        .miso_io_num = -1,
+        .sclk_io_num = cfg->pin_sclk,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
-        .max_transfer_sz = SPI_MAX_CHUNK_SIZE,  // Match chunk size
+        .max_transfer_sz = EPD_SPI_CHUNK,
     };
-    
-    esp_err_t ret = spi_bus_initialize(spi_cfg->host, &buscfg, SPI_DMA_CH_AUTO);
-    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
-        ESP_LOGE(TAG, "SPI bus init failed: %s", esp_err_to_name(ret));
+    ret = spi_bus_initialize((spi_host_device_t)cfg->spi_host, &bus, SPI_DMA_CH_AUTO);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "spi_bus_initialize failed: %s", esp_err_to_name(ret));
         return ret;
     }
-    
-    // Add SPI device
-    spi_device_interface_config_t devcfg = {
-        .clock_speed_hz = spi_cfg->speed_hz,
-        .mode = 0,
-        .spics_io_num = -1,  // Manual CS control
+
+    spi_device_interface_config_t dev = {
+        .clock_speed_hz = (int)cfg->spi_hz,
+        .mode = 0,           /* CPOL=0 CPHA=0 */
+        .spics_io_num = -1,  /* CS 由软件控制 */
         .queue_size = 1,
     };
-    
-    ret = spi_bus_add_device(spi_cfg->host, &devcfg, &spi->spi);
+    ret = spi_bus_add_device((spi_host_device_t)cfg->spi_host, &dev, &spi->dev);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "SPI device add failed: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "spi_bus_add_device failed: %s", esp_err_to_name(ret));
+        spi_bus_free((spi_host_device_t)cfg->spi_host);
+        spi->dev = NULL;
         return ret;
     }
-    
-    ESP_LOGI(TAG, "SPI initialized");
+
+    ESP_LOGI(TAG, "spi ready host=%d hz=%lu dc=%d cs=%d busy=%d rst=%d", cfg->spi_host,
+             (unsigned long)cfg->spi_hz, cfg->pin_dc, cfg->pin_cs, cfg->pin_busy, cfg->pin_rst);
     return ESP_OK;
 }
 
-esp_err_t epd_spi_deinit(epd_spi_t *spi)
+void epd_spi_deinit(epd_spi_t *spi)
 {
-    if (spi->spi) {
-        spi_bus_remove_device(spi->spi);
-        spi->spi = NULL;
+    if (spi == NULL) {
+        return;
     }
-    return ESP_OK;
-}
-
-void epd_spi_write_cmd(epd_spi_t *spi, uint8_t cmd)
-{
-    gpio_set_level(spi->pin_cs, 0);
-    gpio_set_level(spi->pin_dc, 0);  // Command mode
-    
-    spi_transaction_t t = {
-        .length = 8,
-        .tx_buffer = &cmd,
-    };
-    spi_device_polling_transmit(spi->spi, &t);
-    
-    gpio_set_level(spi->pin_cs, 1);
-}
-
-void epd_spi_write_data(epd_spi_t *spi, uint8_t data)
-{
-    gpio_set_level(spi->pin_cs, 0);
-    gpio_set_level(spi->pin_dc, 1);  // Data mode
-    
-    spi_transaction_t t = {
-        .length = 8,
-        .tx_buffer = &data,
-    };
-    spi_device_polling_transmit(spi->spi, &t);
-    
-    gpio_set_level(spi->pin_cs, 1);
-}
-
-void epd_spi_write_data_bulk(epd_spi_t *spi, const uint8_t *data, uint32_t len)
-{
-    gpio_set_level(spi->pin_cs, 0);
-    gpio_set_level(spi->pin_dc, 1);  // Data mode
-    
-    // Send in chunks to avoid SPI transfer limit
-    uint32_t offset = 0;
-    while (offset < len) {
-        uint32_t chunk_size = (len - offset > SPI_MAX_CHUNK_SIZE) ? SPI_MAX_CHUNK_SIZE : (len - offset);
-        spi_transaction_t t = {
-            .length = chunk_size * 8,
-            .tx_buffer = data + offset,
-        };
-        spi_device_polling_transmit(spi->spi, &t);
-        offset += chunk_size;
+    if (spi->dev != NULL) {
+        spi_bus_remove_device(spi->dev);
+        spi->dev = NULL;
     }
-    
-    gpio_set_level(spi->pin_cs, 1);
+    spi_bus_free((spi_host_device_t)spi->host);
+}
+
+esp_err_t epd_spi_cmd(epd_spi_t *spi, uint8_t cmd, const uint8_t *data, size_t len)
+{
+    if (spi == NULL || spi->dev == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (data == NULL && len != 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_err_t ret;
+    gpio_set_level((gpio_num_t)spi->pin_cs, 0); /* CS 低 = 有效 */
+    gpio_set_level((gpio_num_t)spi->pin_dc, 0); /* DC 低 = 命令 */
+    ret = tx(spi, &cmd, 1);
+    if (ret == ESP_OK && len > 0) {
+        gpio_set_level((gpio_num_t)spi->pin_dc, 1); /* DC 高 = 数据 */
+        ret = tx(spi, data, len);
+    }
+    gpio_set_level((gpio_num_t)spi->pin_cs, 1); /* CS 高 = 无效 */
+    return ret;
 }
 
 void epd_spi_reset(epd_spi_t *spi)
 {
-    gpio_set_level(spi->pin_rst, 0);
-    vTaskDelay(pdMS_TO_TICKS(10));
-    gpio_set_level(spi->pin_rst, 1);
-    vTaskDelay(pdMS_TO_TICKS(10));
-}
-
-int epd_spi_is_busy(epd_spi_t *spi)
-{
-    return gpio_get_level(spi->pin_busy);
-}
-
-void epd_spi_wait_busy(epd_spi_t *spi, uint32_t timeout_ms)
-{
-    uint32_t start = xTaskGetTickCount();
-    while (gpio_get_level(spi->pin_busy)) {
-        if (timeout_ms > 0) {
-            uint32_t elapsed = (xTaskGetTickCount() - start) * portTICK_PERIOD_MS;
-            if (elapsed >= timeout_ms) {
-                ESP_LOGW(TAG, "Wait busy timeout");
-                return;
-            }
-        }
-        vTaskDelay(pdMS_TO_TICKS(5));  // 5ms like reference
+    if (spi == NULL) {
+        return;
     }
+    gpio_set_level((gpio_num_t)spi->pin_rst, 1);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    gpio_set_level((gpio_num_t)spi->pin_rst, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level((gpio_num_t)spi->pin_rst, 1);
+    vTaskDelay(pdMS_TO_TICKS(20));
+}
+
+esp_err_t epd_spi_wait_busy(epd_spi_t *spi, uint32_t timeout_ms)
+{
+    if (spi == NULL) {
+        return ESP_OK;
+    }
+
+    const int busy_level = spi->busy_active_high ? 1 : 0;
+    const uint32_t deadline_us = timeout_ms * 1000u;
+    uint32_t waited_us = 0;
+
+    while (gpio_get_level((gpio_num_t)spi->pin_busy) == busy_level) {
+        esp_rom_delay_us(100);
+        waited_us += 100;
+        if (waited_us > deadline_us) {
+            ESP_LOGE(TAG, "busy timeout after %lu us", (unsigned long)waited_us);
+            return ESP_ERR_TIMEOUT;
+        }
+    }
+    return ESP_OK;
 }
