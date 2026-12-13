@@ -13,7 +13,55 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "sdkconfig.h"
+
 static const char *TAG = "epd_spi";
+
+/* ── SPI 下发记录：只给对照实验用，关闭时完全编译掉 ──────────────
+ * 开关见 menuconfig 的 `EPAPER_SPI_TRACE`。
+ * 格式必须与 InkBoy 工程保持一字不差，才能直接 diff：
+ *   [SPI] C 32                       命令字节
+ *   [SPI] D n=153 00 40 ...          短数据（<=32）全打
+ *   [SPI] D n=5000 crc=1A2B3C4D      RAM 大块只记长度与 CRC32
+ */
+#if CONFIG_EPAPER_SPI_TRACE
+#include <stdio.h>
+
+static uint32_t epd_trace_crc32(const uint8_t *p, size_t n)
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        crc ^= p[i];
+        for (int k = 0; k < 8; k++) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(crc & 1u)));
+        }
+    }
+    return ~crc;
+}
+
+static void epd_trace_emit(bool is_cmd, uint8_t cmd, const uint8_t *p, size_t n)
+{
+    if (is_cmd) {
+        printf("[SPI] C %02X\n", cmd);
+        return;
+    }
+    if (n > 32) {
+        printf("[SPI] D n=%u crc=%08X\n", (unsigned)n, (unsigned)epd_trace_crc32(p, n));
+        return;
+    }
+    printf("[SPI] D n=%u", (unsigned)n);
+    for (size_t i = 0; i < n; i++) {
+        printf(" %02X", p[i]);
+    }
+    printf("\n");
+}
+
+#define EPD_TRACE_CMD(c)     epd_trace_emit(true, (c), NULL, 0)
+#define EPD_TRACE_DATA(p, n) epd_trace_emit(false, 0, (p), (n))
+#else
+#define EPD_TRACE_CMD(c)     ((void)0)
+#define EPD_TRACE_DATA(p, n) ((void)0)
+#endif /* CONFIG_EPAPER_SPI_TRACE */
 
 /* ── 内部小工具 ─────────────────────────────────────────────────── */
 
@@ -146,9 +194,11 @@ esp_err_t epd_spi_cmd(epd_spi_t *spi, uint8_t cmd, const uint8_t *data, size_t l
     esp_err_t ret;
     gpio_set_level((gpio_num_t)spi->pin_cs, 0); /* CS 低 = 有效 */
     gpio_set_level((gpio_num_t)spi->pin_dc, 0); /* DC 低 = 命令 */
+    EPD_TRACE_CMD(cmd);
     ret = tx(spi, &cmd, 1);
     if (ret == ESP_OK && len > 0) {
         gpio_set_level((gpio_num_t)spi->pin_dc, 1); /* DC 高 = 数据 */
+        EPD_TRACE_DATA(data, len);
         ret = tx(spi, data, len);
     }
     gpio_set_level((gpio_num_t)spi->pin_cs, 1); /* CS 高 = 无效 */

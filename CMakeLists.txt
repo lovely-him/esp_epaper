@@ -6,6 +6,7 @@
 idf_component_register(
     SRCS
         "src/epaper.c"
+        "src/epaper_probe.c"
         "src/epaper_spi.c"
         "src/epaper_registry.c"
         "src/controllers/ssd16xx.c"
@@ -19,4 +20,5 @@ idf_component_register(
     REQUIRES
         esp_driver_gpio
         esp_driver_spi
+        esp_timer
 )

@@ -18,12 +18,17 @@
 
 #include "esp_err.h"
 
+#include "sdkconfig.h"
+
 #include "epaper_config.h"
 #include "epaper_panel.h"
 
 #include "epaper_spi.h"
 
 typedef struct epd_device epd_device_t;
+
+/** 快刷配额档位数，取自 menuconfig 的 `EPAPER_DRIVE_SLOTS`（1~8，默认 4） */
+#define EPD_DRIVE_SLOTS CONFIG_EPAPER_DRIVE_SLOTS
 
 /**
  * @brief 两个 RAM 平面。
@@ -37,14 +42,14 @@ typedef enum {
  * @brief 控制器操作表。
  */
 typedef struct {
-    /** 上电初始化：硬复位 + 控制器寄存器序列 */
+    /** 控制器初始化：硬复位 + 0x12 + 0x01 + 0x11 + 窗口 + 0x18 + booster */
     esp_err_t (*init)(epd_device_t *dev);
 
-    /** 装载一张波形（153 字节 LUT + 6 字节电压）；`mode->wave == NULL` 表示走 OTP 波形 */
-    esp_err_t (*load_mode)(epd_device_t *dev, const epd_mode_t *mode);
+    /** 进入某个刷新模式：写 LUT 与尾部电压，并按模式切换 ping-pong 与升压保持 */
+    esp_err_t (*enter_mode)(epd_device_t *dev, const epd_wave_t *wave);
 
-    /** 按 mode 触发一次刷新并等待 BUSY 释放 */
-    esp_err_t (*refresh)(epd_device_t *dev, const epd_mode_t *mode);
+    /** 按 wave 的更新序列触发一次激活并等待 BUSY 释放；不装载波形 */
+    esp_err_t (*refresh)(epd_device_t *dev, const epd_wave_t *wave);
 
     /** 把一块 1bpp 数据写入指定平面；`buf` 按行连续存放，行宽 = w/8 */
     esp_err_t (*write_plane)(epd_device_t *dev, epd_plane_t plane, int x, int y, int w, int h,
@@ -55,14 +60,21 @@ typedef struct {
 } epd_ctrl_ops_t;
 
 struct epd_device {
-    const epd_panel_desc_t *panel; /**< 静态面板参数 */
-    const epd_ctrl_ops_t *ops;     /**< 控制器实现 */
-    epd_config_t cfg;              /**< 配置副本 */
-    epd_spi_t spi;                 /**< SPI 原语上下文 */
-    uint8_t *framebuffer;          /**< 1bpp 当前图像，长度 fb_size */
-    size_t fb_size;                /**< stride * height */
-    uint16_t stride;               /**< (width + 7) / 8 */
-    bool initialized;
+    const epd_panel_desc_t *panel;   /**< 静态面板参数 */
+    const epd_ctrl_ops_t *ops;       /**< 控制器实现 */
+    epd_config_t cfg;                /**< 配置副本 */
+    epd_spi_t spi;                   /**< SPI 原语上下文 */
+    uint8_t *framebuffer;            /**< 1bpp 目标图像，长度 fb_size */
+    uint8_t *prev;                   /**< 1bpp 屏上当前内容，用于算差分掩码 */
+    uint8_t *mask_black;             /**< partial：推黑掩码 */
+    uint8_t *mask_white;             /**< partial：推白掩码 */
+    uint8_t *drive_budget;           /**< n 个 1bpp 位面，每面 fb_size 字节 */
+    size_t fb_size;                  /**< stride * height */
+    uint16_t stride;                 /**< (width + 7) / 8 */
+    epd_refresh_mode_t current_mode; /**< 已装载的刷新模式 */
+    bool mode_valid;                 /**< current_mode 是否已生效 */
+    bool analog_on;                  /**< partial 会话中升压是否保持 */
+    bool initialized;                /**< 是否初始化/处于非休眠 */
 };
 
 /** 行跨距：逻辑宽 → 字节数。全仓库只有这一处定义。 */

@@ -138,3 +138,8 @@ ref/
 dist/
 .audit/
 __pycache__/
+tmp/
+examples/esp32s3_inkboy/
+tools/verify-wave/
+.github/prompts/
+.github/skills/

@@ -8,9 +8,9 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
-from _common import finding, run
+from common import finding, run
 
 # ── 路径与常量 ──────────────────────────────────────────────────────────────
 

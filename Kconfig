@@ -1,0 +1,39 @@
+menu "ePaper"
+
+    config EPAPER_PROBE
+        bool "启用运行期探针"
+        default n
+        help
+            统计刷新耗时、两个 RAM 平面的组合分布与错误次数。
+            关闭时全部探针宏展开为空，不产生代码与数据。
+
+    config EPAPER_PROBE_DUMP
+        bool "启用探针打印"
+        depends on EPAPER_PROBE
+        default n
+        help
+            导出 epd_probe_dump()。关闭可省下所有格式字符串。
+
+    config EPAPER_DRIVE_SLOTS
+        int "快刷配额档位数"
+        default 4
+        range 1 8
+        help
+            每个像素可累积的未推帧数。像素变化时把全部档位置 1，
+            每完成一次刷新清掉一档，清零后停止驱动。
+
+            每档是一个 1bpp 平面，占 fb_size 字节；200x200 面板每档 5 KB。
+            上限 8：档位数等于 8 时每像素已占 1 字节，与朴素的 uint8
+            计数器同价，却还要多扫 7 遍平面，再大没有意义。
+
+    config EPAPER_SPI_TRACE
+        bool "记录每次 SPI 下发（对照实验用）"
+        default n
+        help
+            把每条命令与数据打印成 [SPI] C xx / [SPI] D ...，
+            格式与 examples/esp32s3_inkboy 保持一致，便于直接 diff。
+
+            打开后每块 RAM 数据都要用软件算 CRC32，会显著拖慢刷新，
+            仅用于与参考实现的对照采集。
+
+endmenu

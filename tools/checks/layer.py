@@ -8,16 +8,19 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
-from _common import C_SUFFIXES, finding, run, walk
+from common import C_SUFFIXES, finding, run, walk
 
 # ── 路径与常量 ──────────────────────────────────────────────────────────────
 
 LAYERS = {
     "src/controllers/ssd16xx_regs.h": 0,
-    "include/epaper_panel.h": 1,
-    "include/epaper_config.h": 2,
+    "include/epaper_panel.h": 0,
+    "include/epaper_config.h": 0,
+    "include/epaper_probe.h": 1,
+    "include/epaper.h": 1,
+    "src/epaper_probe.c": 2,
     "src/epaper_spi.h": 3,
     "src/epaper_spi.c": 3,
     "src/epd_device.h": 4,
@@ -25,7 +28,6 @@ LAYERS = {
     "src/controllers/ssd16xx.c": 5,
     "src/panels/ssd16xx_panels.h": 6,
     "src/panels/ssd16xx_panels.c": 6,
-    "include/epaper.h": 7,
     "src/epaper_fast.h": 8,
     "src/epaper_fast.c": 8,
     "src/epaper_registry.h": 9,
@@ -92,7 +94,7 @@ def collect(root):
             other = LAYERS[target]
             if other < own:
                 continue
-            if Path(target).with_suffix("") == Path(relative).with_suffix(""):
+            if Path(target).stem == Path(relative).stem:
                 continue  # 同一模块的 .c 引自己的 .h
             findings.append(
                 finding(

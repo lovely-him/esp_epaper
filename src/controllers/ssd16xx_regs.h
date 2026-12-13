@@ -33,13 +33,18 @@
 #define SSD16XX_CMD_SET_X_COUNTER   0x4Eu  /**< 写指针 X */
 #define SSD16XX_CMD_SET_Y_COUNTER   0x4Fu  /**< 写指针 Y */
 
-/* ── 0x22 · 显示更新控制 2 的位定义 ───────────────────────────────── */
+/* ── 0x22 · 显示更新控制 2 的位定义 ───────────────────────────────
+ * 手册 P26 的参数展开表给出了位的真实关系：
+ *   0x91/0x99、0xB1/0xB9、0xC7/0xCF 三对参数都只差 bit3，
+ * 可见 bit3 是「选 Mode 2」的修饰位，必须与 LOAD_LUT 或 DISPLAY 同时置位；
+ * bit2 才是独立的显示动作，不置 bit3 即为 Mode 1。
+ */
 #define SSD16XX_CTRL2_EN_CLK      (1u << 7) /**< 启动内部时钟 */
 #define SSD16XX_CTRL2_EN_ANALOG   (1u << 6) /**< 启动升压 */
 #define SSD16XX_CTRL2_LOAD_TEMP   (1u << 5) /**< 读温度传感器 */
-#define SSD16XX_CTRL2_LOAD_LUT    (1u << 4) /**< 装载 LUT */
-#define SSD16XX_CTRL2_DISPLAY_M2  (1u << 3) /**< 显示（模式 2） */
-#define SSD16XX_CTRL2_DISPLAY_M1  (1u << 2) /**< 显示（模式 1） */
+#define SSD16XX_CTRL2_LOAD_LUT    (1u << 4) /**< 装载 LUT（不置 SELECT_M2 即 Mode 1） */
+#define SSD16XX_CTRL2_SELECT_M2   (1u << 3) /**< 与 LOAD_LUT / DISPLAY 同置时选 Mode 2 */
+#define SSD16XX_CTRL2_DISPLAY     (1u << 2) /**< 执行显示（不置 SELECT_M2 即 Mode 1） */
 #define SSD16XX_CTRL2_DIS_ANALOG  (1u << 1) /**< 关闭升压 */
 #define SSD16XX_CTRL2_DIS_CLK     (1u << 0) /**< 关闭时钟 */
 
@@ -48,10 +53,21 @@
 #define SSD16XX_SCAN_SM  (1u << 1) /**< 1 = gate 交错顺序 */
 #define SSD16XX_SCAN_GD  (1u << 2) /**< 1 = 首 gate 为 G1 */
 
-/* ── 0x11 · A[2:0] —— 手册 P26 ──────────────────────────────────── */
+/* ── 0x11 · A[2:0] —— 手册 P26 ────────────────────────── */
 #define SSD16XX_ENTRY_AM   (1u << 2) /**< 1 = 地址沿 Y 更新；0 = 沿 X（逐行） */
 #define SSD16XX_ENTRY_ID_Y (1u << 1) /**< 1 = Y 递增；0 = Y 递减（写指针起点须随之一致） */
 #define SSD16XX_ENTRY_ID_X (1u << 0) /**< 1 = X 递增；0 = X 递减 */
+
+/* ── 0x18 · 温度传感器选择 —— 手册 P40；整字节二选一，不是位域 ───── */
+#define SSD16XX_TEMP_EXTERNAL 0x48u /**< 外部温度传感器 [POR] */
+#define SSD16XX_TEMP_INTERNAL 0x80u /**< 内部温度传感器 */
+
+/* ── 0x3C · 边框波形 —— 手册 P22 ─────────────────────────────
+ * A[7:6] 选 VBD 来源：00 = GS Transition（波形由 A[1:0] 选 LUT）、
+ * 10 = VCOM、11 = HiZ [POR]。
+ */
+#define SSD16XX_BORDER_LUT(n) ((uint8_t)((n) & 0x03u)) /**< VBD 走 GS Transition，取 LUTn */
+#define SSD16XX_BORDER_VCOM   (2u << 6)                /**< VBD 固定接 VCOM */
 
 /* ── 0x10 · 深度睡眠参数 ─────────────────────────────────────────── */
 #define SSD16XX_SLEEP_MODE_1  0x01u  /**< 保留波形，唤醒后可继续用 LUT */

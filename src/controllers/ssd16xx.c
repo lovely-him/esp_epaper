@@ -9,6 +9,8 @@
 
 #include "esp_log.h"
 
+#include "epaper_probe.h"
+
 static const char *TAG = "ssd16xx";
 
 /** 全刷 / 局刷的 BUSY 超时上限；快刷（B4）会按 tp_sum 单独计算 */
@@ -21,9 +23,7 @@ static inline esp_err_t cmd(epd_device_t *dev, uint8_t c, const uint8_t *d, size
     return epd_spi_cmd(&dev->spi, c, d, n);
 }
 
-/**
- * @brief 设置 RAM 窗口与写指针
- */
+/** 设置 RAM 窗口与写指针 */
 static esp_err_t window_set(epd_device_t *dev, int x, int y, int w, int h)
 {
     const epd_panel_desc_t *pd = dev->panel;
@@ -44,13 +44,15 @@ static esp_err_t window_set(epd_device_t *dev, int x, int y, int w, int h)
     const int ys = y;
     const int ye = y + h - 1;
 
-    const int yptr = (pd->entry_mode & SSD16XX_ENTRY_ID_Y) ? ys : ye;
+    const bool y_up = (pd->entry_mode & SSD16XX_ENTRY_ID_Y) != 0;
+    const int y_start = y_up ? ys : ye;
+    const int y_end = y_up ? ye : ys;
 
     const uint8_t xa[2] = {(uint8_t)xs, (uint8_t)xe};
-    const uint8_t xc[2] = {(uint8_t)xs, 0x00};
-    const uint8_t ya[4] = {(uint8_t)(ys & 0xFF), (uint8_t)((ys >> 8) & 0x01),
-                           (uint8_t)(ye & 0xFF), (uint8_t)((ye >> 8) & 0x01)};
-    const uint8_t yc[2] = {(uint8_t)(yptr & 0xFF), (uint8_t)((yptr >> 8) & 0x01)};
+    const uint8_t xc[2] = {(uint8_t)(xs & 0xFF), (uint8_t)((xs >> 8) & 0x01)};
+    const uint8_t ya[4] = {(uint8_t)(y_start & 0xFF), (uint8_t)((y_start >> 8) & 0x01),
+                           (uint8_t)(y_end & 0xFF), (uint8_t)((y_end >> 8) & 0x01)};
+    const uint8_t yc[2] = {(uint8_t)(y_start & 0xFF), (uint8_t)((y_start >> 8) & 0x01)};
 
     ret = cmd(dev, SSD16XX_CMD_SET_RAM_X, xa, sizeof(xa));
     if (ret != ESP_OK) {
@@ -65,6 +67,24 @@ static esp_err_t window_set(epd_device_t *dev, int x, int y, int w, int h)
         return ret;
     }
     return cmd(dev, SSD16XX_CMD_SET_Y_COUNTER, yc, sizeof(yc));
+}
+
+/** 配置 `0x22` 并发 `0x20` 执行，等到 BUSY 脉冲结束 */
+static esp_err_t ssd16xx_activate(epd_device_t *dev, uint8_t control)
+{
+    esp_err_t ret = cmd(dev, SSD16XX_CMD_UPDATE_CTRL_2, &control, 1);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = cmd(dev, SSD16XX_CMD_MASTER_ACTIVATE, NULL, 0);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = epd_spi_wait_busy(&dev->spi, SS16XX_BUSY_TIMEOUT_MS);
+    if (ret == ESP_ERR_TIMEOUT) {
+        EPD_PROBE_INC(busy_timeout);
+    }
+    return ret;
 }
 
 /* ── ops 实现 ───────────────────────────────────────────────────── */
@@ -87,6 +107,7 @@ static esp_err_t ssd16xx_init(epd_device_t *dev)
     }
     ret = epd_spi_wait_busy(&dev->spi, SS16XX_BUSY_TIMEOUT_MS);
     if (ret != ESP_OK) {
+        EPD_PROBE_INC(busy_timeout);
         return ret;
     }
 
@@ -118,66 +139,95 @@ static esp_err_t ssd16xx_init(epd_device_t *dev)
     return ESP_OK;
 }
 
-static esp_err_t ssd16xx_load_mode(epd_device_t *dev, const epd_mode_t *mode)
+static esp_err_t ssd16xx_enter_mode(epd_device_t *dev, const epd_wave_t *wave)
 {
-    const epd_wave_t *w;
+    uint8_t bin[EPD_WAVE_BYTES];
     esp_err_t ret;
 
-    if (dev == NULL || mode == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    w = mode->wave;
-    if (w == NULL) {
-        return ESP_OK; /* OTP 内建波形：无需装载 */
-    }
-
-    ret = cmd(dev, SSD16XX_CMD_WRITE_LUT, w->raw, EPD_LUT_BYTES);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = cmd(dev, SSD16XX_CMD_LUT_END, &w->f.eopt, 1);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = cmd(dev, SSD16XX_CMD_GATE_VOLTAGE, &w->f.vgh, 1);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    const uint8_t src[3] = {w->f.vsh1, w->f.vsh2, w->f.vsl};
-    ret = cmd(dev, SSD16XX_CMD_SOURCE_VOLTAGE, src, sizeof(src));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    return cmd(dev, SSD16XX_CMD_WRITE_VCOM, &w->f.vcom, 1);
-}
-
-static esp_err_t ssd16xx_refresh(epd_device_t *dev, const epd_mode_t *mode)
-{
-    esp_err_t ret;
-
-    if (dev == NULL || mode == NULL) {
+    if (dev == NULL || wave == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    ret = ssd16xx_load_mode(dev, mode);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    if (mode->border != 0) {
-        ret = cmd(dev, SSD16XX_CMD_BORDER, &mode->border, 1);
+    if (wave->border != 0) {
+        ret = cmd(dev, SSD16XX_CMD_BORDER, &wave->border, 1);
         if (ret != ESP_OK) {
             return ret;
         }
     }
-    ret = cmd(dev, SSD16XX_CMD_UPDATE_CTRL_2, &mode->update_ctrl, 1);
+
+    /* OTP 内建波形：温度与波形的装载由 refresh 时的 0x22 完成，这里既不写表也不预载 */
+    if (wave->vs == NULL) {
+        return ESP_OK;
+    }
+
+    /* 0xB1 = EN_CLK | LOAD_TEMP | LOAD_LUT | DIS_CLK，DISPLAY 位为 0，不触发显示。
+     * 先让控制器按 OTP 完成温度与波形装载，自建表随后由 0x32 覆盖。 */
+    const uint8_t prep = SSD16XX_CTRL2_EN_CLK | SSD16XX_CTRL2_LOAD_TEMP |
+                         SSD16XX_CTRL2_LOAD_LUT | SSD16XX_CTRL2_DIS_CLK;
+    ret = ssd16xx_activate(dev, prep);
     if (ret != ESP_OK) {
         return ret;
     }
-    ret = cmd(dev, SSD16XX_CMD_MASTER_ACTIVATE, NULL, 0);
+
+    epd_wave_pack(wave, bin);
+
+    /* 0x32 写入本身会拉高 BUSY，等它释放，不要发 0x20 */
+    ret = cmd(dev, SSD16XX_CMD_WRITE_LUT, bin, EPD_LUT_BYTES);
     if (ret != ESP_OK) {
         return ret;
     }
-    return epd_spi_wait_busy(&dev->spi, SS16XX_BUSY_TIMEOUT_MS);
+    ret = epd_spi_wait_busy(&dev->spi, SS16XX_BUSY_TIMEOUT_MS);
+    if (ret != ESP_OK) {
+        EPD_PROBE_INC(busy_timeout);
+        return ret;
+    }
+    ret = cmd(dev, SSD16XX_CMD_LUT_END, &bin[153], 1);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = cmd(dev, SSD16XX_CMD_GATE_VOLTAGE, &bin[154], 1);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = cmd(dev, SSD16XX_CMD_SOURCE_VOLTAGE, &bin[155], 3);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = cmd(dev, SSD16XX_CMD_WRITE_VCOM, &bin[158], 1);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    if (wave->mode == EPD_REFRESH_PARTIAL) {
+        /* 显式关掉 RAM 自动乒乓 */
+        const uint8_t opts[10] = {0};
+        ret = cmd(dev, SSD16XX_CMD_DISPLAY_OPTION, opts, sizeof(opts));
+        if (ret != ESP_OK) {
+            return ret;
+        }
+
+        /* 升压一次并保持，后续刷新只发显示命令 */
+        if (!dev->analog_on) {
+            ret = ssd16xx_activate(dev, SSD16XX_CTRL2_EN_CLK | SSD16XX_CTRL2_EN_ANALOG);
+            if (ret != ESP_OK) {
+                return ret;
+            }
+            dev->analog_on = true;
+        }
+    }
+    else {
+        dev->analog_on = false;
+    }
+
+    return ESP_OK;
+}
+
+static esp_err_t ssd16xx_refresh(epd_device_t *dev, const epd_wave_t *wave)
+{
+    if (dev == NULL || wave == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return ssd16xx_activate(dev, wave->update_ctrl);
 }
 
 static esp_err_t ssd16xx_write_plane(epd_device_t *dev, epd_plane_t plane, int x, int y, int w,
@@ -190,13 +240,20 @@ static esp_err_t ssd16xx_write_plane(epd_device_t *dev, epd_plane_t plane, int x
     }
     ret = window_set(dev, x, y, w, h);
     if (ret != ESP_OK) {
+        EPD_PROBE_INC(invalid_arg);
         return ret;
     }
 
     const uint8_t c = (plane == EPD_PLANE_RED) ? SSD16XX_CMD_WRITE_RAM_RED
                                                : SSD16XX_CMD_WRITE_RAM_BW;
     const size_t bytes = (size_t)((w + 7) / 8) * (size_t)h;
-    return cmd(dev, c, buf, bytes);
+    ret = cmd(dev, c, buf, bytes);
+    if (ret == ESP_OK) {
+        EPD_PROBE_ADD(bytes, bytes);
+    } else {
+        EPD_PROBE_INC(spi_err);
+    }
+    return ret;
 }
 
 static esp_err_t ssd16xx_sleep(epd_device_t *dev)
@@ -210,7 +267,7 @@ static esp_err_t ssd16xx_sleep(epd_device_t *dev)
 
 const epd_ctrl_ops_t ssd16xx_ops = {
     .init = ssd16xx_init,
-    .load_mode = ssd16xx_load_mode,
+    .enter_mode = ssd16xx_enter_mode,
     .refresh = ssd16xx_refresh,
     .write_plane = ssd16xx_write_plane,
     .sleep = ssd16xx_sleep,

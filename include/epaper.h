@@ -9,8 +9,10 @@
  *   epd_config_t cfg = EPD_CONFIG_ESP32S3_GDEY0154;
  *   epd_device_t *dev;
  *   ESP_ERROR_CHECK(epd_init(&dev, &cfg, &my_panel));
- *   epd_fill(dev, 1);      // 1 = 白
- *   epd_full(dev);         // 全刷
+ *   epd_fill(dev, 1);                                       // 1 = 白
+ *   ESP_ERROR_CHECK(epd_refresh(dev, EPD_REFRESH_FULL));    // 整帧推到饱和
+ *   epd_fill(dev, 0);                                       // 0 = 黑
+ *   ESP_ERROR_CHECK(epd_refresh(dev, EPD_REFRESH_PARTIAL)); // 只推变化像素
  * @endcode
  */
 
@@ -51,8 +53,15 @@ esp_err_t epd_fill(epd_device_t *dev, uint8_t color);
  */
 esp_err_t epd_draw_bitmap(epd_device_t *dev, const uint8_t *buf, size_t len);
 
-/** 把帧缓冲全量写入面板并触发全刷。 */
-esp_err_t epd_full(epd_device_t *dev);
+/**
+ * @brief 把面板恢复到初始状态。
+ */
+esp_err_t epd_panel_reset(epd_device_t *dev);
+
+/**
+ * @brief 按刷新模式写入平面并触发一次显示。
+ */
+esp_err_t epd_refresh(epd_device_t *dev, epd_refresh_mode_t mode);
 
 /** 让面板进入深度睡眠（之后需重新 `epd_init`）。 */
 esp_err_t epd_sleep(epd_device_t *dev);
