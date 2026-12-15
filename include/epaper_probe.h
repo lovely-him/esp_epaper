@@ -15,6 +15,17 @@
 
 #include "epaper_panel.h"
 
+/** `epd_probe_refresh_t.stage_us` 的下标 */
+typedef enum {
+    EPD_PROBE_STAGE_MASK = 0, /**< 差分掩码与配额汇总 */
+    EPD_PROBE_STAGE_PLANE,    /**< 两个平面的 SPI 下发 */
+    EPD_PROBE_STAGE_PREPARE,  /**< 平面组合统计（仅探针开启时存在） */
+    EPD_PROBE_STAGE_ACTIVATE, /**< 激活与 BUSY 等待，应等于 `duration_us` */
+    EPD_PROBE_STAGE_BUDGET,   /**< 配额扣减 */
+    EPD_PROBE_STAGE_PREV,     /**< 屏上内容快照更新 */
+    EPD_PROBE_STAGE_COUNT,
+} epd_probe_stage_t;
+
 /** 一次刷新的快照 */
 typedef struct {
     const char *wave;     /**< 波形标识，取自 `epd_wave_t.name`；NULL 表示未选波形 */
@@ -22,6 +33,7 @@ typedef struct {
     uint8_t update_ctrl;  /**< → 0x22 */
     uint8_t border;       /**< → 0x3C */
     uint32_t duration_us; /**< 控制器激活到 BUSY 释放的实测耗时 */
+    uint32_t stage_us[EPD_PROBE_STAGE_COUNT]; /**< 各段耗时，下标见 `epd_probe_stage_t` */
     uint32_t combo[4];    /**< 平面组合计数，下标 = (0x26 位 << 1) | 0x24 位 */
     uint32_t bits;        /**< 统计的 bit 总数 = fb_size * 8，含每行末尾的填充位 */
 } epd_probe_refresh_t;
@@ -40,21 +52,53 @@ typedef struct {
 
 extern epd_probe_stats_t g_epd_probe;
 
+/* 错误与流量计数：每次刷新几次自增，开销可忽略 */
+#if CONFIG_EPAPER_PROBE_COUNTERS
 #define EPD_PROBE_INC(f)    (g_epd_probe.f++)
 #define EPD_PROBE_ADD(f, n) (g_epd_probe.f += (uint32_t)(n))
+#else
+#define EPD_PROBE_INC(f)    do { } while (0)
+#define EPD_PROBE_ADD(f, n) do { } while (0)
+#endif
 
 /** 清零全部计数 */
 void epd_probe_reset(void);
 
-/** 记录本次刷新的波形与平面组合分布；不改动计时起点 */
-void epd_probe_prepare(const epd_wave_t *wave, const uint8_t *prev, const uint8_t *fb,
-                       size_t bytes);
+#if CONFIG_EPAPER_PROBE_TIMING
+/** 记录本次刷新的波形元数据（`dump` 的 last 行使用）；不改动计时起点 */
+void epd_probe_meta(const epd_wave_t *wave);
+#else
+#define epd_probe_meta(w) do { } while (0)
+#endif
+
+#if CONFIG_EPAPER_PROBE_COMBO
+/** 统计两个 RAM 平面的四种组合占比（`dump` 的 combo 行使用） */
+void epd_probe_combo(const uint8_t *prev, const uint8_t *fb, size_t bytes);
+#else
+#define epd_probe_combo(p, f, n) do { } while (0)
+#endif
+
+/* 分段计时：每次刷新约 7 次 esp_timer_get_time */
+#if CONFIG_EPAPER_PROBE_TIMING
+void epd_probe_timing_begin(void);
+void epd_probe_timing_end(void);
+void epd_probe_timing_lap_begin(void);
+void epd_probe_timing_lap(epd_probe_stage_t stage);
 
 /** 计时起点 */
-void epd_probe_begin(void);
-
-/** 计时终点，结果写入 `g_epd_probe.last.duration_us` */
-void epd_probe_end(void);
+#define epd_probe_begin()     epd_probe_timing_begin()
+/** 计时终点，结果写入 `duration_us` */
+#define epd_probe_end()       epd_probe_timing_end()
+/** 分段计时起点：清零 `stage_us[]` 并记下时刻 */
+#define epd_probe_lap_begin() epd_probe_timing_lap_begin()
+/** 结算上一段耗时记到 `stage_us[stage]`，并开始计下一段 */
+#define epd_probe_lap(s)      epd_probe_timing_lap(s)
+#else
+#define epd_probe_begin()     do { } while (0)
+#define epd_probe_end()       do { } while (0)
+#define epd_probe_lap_begin() do { } while (0)
+#define epd_probe_lap(s)      do { } while (0)
+#endif
 
 #if CONFIG_EPAPER_PROBE_DUMP
 /** 把累计计数与最近一次刷新打到日志 */
@@ -67,9 +111,12 @@ void epd_probe_dump(void);
 
 #define EPD_PROBE_INC(f)                   do { } while (0)
 #define EPD_PROBE_ADD(f, n)                do { } while (0)
-#define epd_probe_prepare(w, p, f, n)      do { } while (0)
+#define epd_probe_meta(w)                  do { } while (0)
+#define epd_probe_combo(p, f, n)           do { } while (0)
 #define epd_probe_begin()                  do { } while (0)
 #define epd_probe_end()                    do { } while (0)
+#define epd_probe_lap_begin()              do { } while (0)
+#define epd_probe_lap(s)                   do { } while (0)
 #define epd_probe_dump()                   do { } while (0)
 
 #endif /* CONFIG_EPAPER_PROBE */

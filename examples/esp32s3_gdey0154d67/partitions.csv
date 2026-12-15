@@ -1,0 +1,11 @@
+# 16 MB Flash 布局：应用 2 MB + 视频裸数据 13.94 MB
+#
+# video 分区只存放 1bpp 裸帧数据（每帧 5000 字节），不挂载任何文件系统，
+# 由 esp_partition_read() 顺序读取。subtype 借 spiffs 占位，仅为通过
+# gen_esp32part.py 校验，运行时按 label 查找，不会尝试挂载。
+#
+# Name,   Type, SubType, Offset,   Size,      Flags
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xF000,   0x1000,
+factory,  app,  factory, 0x10000,  0x200000,
+video,    data, spiffs,  0x210000, 0xDF0000,

@@ -27,20 +27,29 @@
 
 typedef struct epd_device epd_device_t;
 
-/** 快刷配额档位数，取自 menuconfig 的 `EPAPER_DRIVE_SLOTS`（1~8，默认 4） */
-#define EPD_DRIVE_SLOTS CONFIG_EPAPER_DRIVE_SLOTS
+/** 快刷驱动计数器存储方式：每像素 n bit，拆成 n 个位平面，32 像素并行处理 */
+#define EPD_DRIVE_PLANES 4
 
-/**
- * @brief 两个 RAM 平面。
- */
+/** 白改黑时的计数器初值 */
+#define EPD_DRIVE_PULSES_BLACK CONFIG_EPAPER_DRIVE_PULSES_BLACK
+
+/** 黑改白时的计数器初值 */
+#define EPD_DRIVE_PULSES_WHITE CONFIG_EPAPER_DRIVE_PULSES_WHITE
+
+/** 两个 RAM 平面。 */
 typedef enum {
     EPD_PLANE_BW = 0,  /**< → 0x24 */
     EPD_PLANE_RED = 1, /**< → 0x26 */
 } epd_plane_t;
 
-/**
- * @brief 控制器操作表。
- */
+/** 快刷状态机（PARTIAL 的帧间状态）。 */
+typedef enum {
+    EPD_DRIVE_IDLE = 0,     /**< 静止：无待驱动像素，且 HOLD 封口帧已送出 */
+    EPD_DRIVE_ACTIVE,       /**< 仍有像素配额未耗尽 */
+    EPD_DRIVE_HOLD_PENDING, /**< 配额已耗尽，下一帧要送 HOLD 封口帧 */
+} epd_drive_state_t;
+
+/** 控制器操作表。 */
 typedef struct {
     /** 控制器初始化：硬复位 + 0x12 + 0x01 + 0x11 + 窗口 + 0x18 + booster */
     esp_err_t (*init)(epd_device_t *dev);
@@ -68,12 +77,12 @@ struct epd_device {
     uint8_t *prev;                   /**< 1bpp 屏上当前内容，用于算差分掩码 */
     uint8_t *mask_black;             /**< partial：推黑掩码 */
     uint8_t *mask_white;             /**< partial：推白掩码 */
-    uint8_t *drive_budget;           /**< n 个 1bpp 位面，每面 fb_size 字节 */
+    uint32_t *drive_counters;        /**< EPD_DRIVE_PLANES 个位平面，每像素一个 n 位计数器 */
+    size_t drive_words;              /**< fb_size / 4，计数器的字数 */
+    epd_drive_state_t drive_state;   /**< 快刷状态机 */
     size_t fb_size;                  /**< stride * height */
     uint16_t stride;                 /**< (width + 7) / 8 */
     epd_refresh_mode_t current_mode; /**< 已装载的刷新模式 */
-    bool mode_valid;                 /**< current_mode 是否已生效 */
-    bool analog_on;                  /**< partial 会话中升压是否保持 */
     bool initialized;                /**< 是否初始化/处于非休眠 */
 };
 

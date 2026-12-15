@@ -14,9 +14,7 @@
 /** `spi_host` 的取值为 ESP-IDF 的 `spi_host_device_t`；常用值 1 = SPI2_HOST */
 #define EPD_CONFIG_SPI_HOST_2 1
 
-/**
- * @brief 一次初始化需要的全部硬件参数。
- */
+/** 一次初始化需要的全部硬件参数。 */
 typedef struct {
     int pin_busy;          /**< BUSY 输入 */
     int pin_rst;           /**< 硬复位输出 */
@@ -29,12 +27,7 @@ typedef struct {
     bool busy_active_high; /**< true = 高电平表示忙 */
 } epd_config_t;
 
-/**
- * @brief ESP32-S3-WROOM + 1.54" GDEY0154D67 的整组预设。
- *
- * 引脚来自本项目实际接线；换板时新增一个预设宏，不要改控制器。
- * `busy_active_high = true` 依据 SSD1681 手册 BUSY 极性（高 = 忙）。
- */
+/** ESP32-S3-WROOM + 1.54" GDEY0154D67 的整组预设。 */
 #define EPD_CONFIG_ESP32S3_GDEY0154                            \
     {                                                          \
         .pin_busy = 3,                                         \
@@ -44,7 +37,7 @@ typedef struct {
         .pin_sclk = 11,                                        \
         .pin_mosi = 12,                                        \
         .spi_host = EPD_CONFIG_SPI_HOST_2,                     \
-        .spi_hz = 40 * 1000 * 1000,                            \
+        .spi_hz = 20 * 1000 * 1000,                            \
         .busy_active_high = true,                              \
     }
 

@@ -48,8 +48,8 @@ static esp_err_t window_set(epd_device_t *dev, int x, int y, int w, int h)
     const int y_start = y_up ? ys : ye;
     const int y_end = y_up ? ye : ys;
 
-    const uint8_t xa[2] = {(uint8_t)xs, (uint8_t)xe};
-    const uint8_t xc[2] = {(uint8_t)(xs & 0xFF), (uint8_t)((xs >> 8) & 0x01)};
+    const uint8_t xa[2] = {(uint8_t)(xs & 0x3F), (uint8_t)(xe & 0x3F)};
+    const uint8_t xc[1] = {(uint8_t)(xs & 0x3F)};
     const uint8_t ya[4] = {(uint8_t)(y_start & 0xFF), (uint8_t)((y_start >> 8) & 0x01),
                            (uint8_t)(y_end & 0xFF), (uint8_t)((y_end >> 8) & 0x01)};
     const uint8_t yc[2] = {(uint8_t)(y_start & 0xFF), (uint8_t)((y_start >> 8) & 0x01)};
@@ -141,11 +141,16 @@ static esp_err_t ssd16xx_init(epd_device_t *dev)
 
 static esp_err_t ssd16xx_enter_mode(epd_device_t *dev, const epd_wave_t *wave)
 {
-    uint8_t bin[EPD_WAVE_BYTES];
+    epd_wave_bin_t bin;
     esp_err_t ret;
 
     if (dev == NULL || wave == NULL) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    ret = ssd16xx_init(dev);
+    if (ret != ESP_OK) {
+        return ret;
     }
 
     if (wave->border != 0) {
@@ -169,10 +174,10 @@ static esp_err_t ssd16xx_enter_mode(epd_device_t *dev, const epd_wave_t *wave)
         return ret;
     }
 
-    epd_wave_pack(wave, bin);
+    epd_wave_pack(wave, &bin);
 
     /* 0x32 写入本身会拉高 BUSY，等它释放，不要发 0x20 */
-    ret = cmd(dev, SSD16XX_CMD_WRITE_LUT, bin, EPD_LUT_BYTES);
+    ret = cmd(dev, SSD16XX_CMD_WRITE_LUT, bin.raw, EPD_LUT_BYTES);
     if (ret != ESP_OK) {
         return ret;
     }
@@ -181,19 +186,19 @@ static esp_err_t ssd16xx_enter_mode(epd_device_t *dev, const epd_wave_t *wave)
         EPD_PROBE_INC(busy_timeout);
         return ret;
     }
-    ret = cmd(dev, SSD16XX_CMD_LUT_END, &bin[153], 1);
+    ret = cmd(dev, SSD16XX_CMD_LUT_END, &bin.f.volt.eopt, 1);
     if (ret != ESP_OK) {
         return ret;
     }
-    ret = cmd(dev, SSD16XX_CMD_GATE_VOLTAGE, &bin[154], 1);
+    ret = cmd(dev, SSD16XX_CMD_GATE_VOLTAGE, &bin.f.volt.vgh, 1);
     if (ret != ESP_OK) {
         return ret;
     }
-    ret = cmd(dev, SSD16XX_CMD_SOURCE_VOLTAGE, &bin[155], 3);
+    ret = cmd(dev, SSD16XX_CMD_SOURCE_VOLTAGE, &bin.f.volt.vsh1, 3);
     if (ret != ESP_OK) {
         return ret;
     }
-    ret = cmd(dev, SSD16XX_CMD_WRITE_VCOM, &bin[158], 1);
+    ret = cmd(dev, SSD16XX_CMD_WRITE_VCOM, &bin.f.volt.vcom, 1);
     if (ret != ESP_OK) {
         return ret;
     }
@@ -206,17 +211,11 @@ static esp_err_t ssd16xx_enter_mode(epd_device_t *dev, const epd_wave_t *wave)
             return ret;
         }
 
-        /* 升压一次并保持，后续刷新只发显示命令 */
-        if (!dev->analog_on) {
-            ret = ssd16xx_activate(dev, SSD16XX_CTRL2_EN_CLK | SSD16XX_CTRL2_EN_ANALOG);
-            if (ret != ESP_OK) {
-                return ret;
-            }
-            dev->analog_on = true;
+        /* 升压, 刷新后时不降压 */
+        ret = ssd16xx_activate(dev, SSD16XX_CTRL2_EN_CLK | SSD16XX_CTRL2_EN_ANALOG);
+        if (ret != ESP_OK) {
+            return ret;
         }
-    }
-    else {
-        dev->analog_on = false;
     }
 
     return ESP_OK;

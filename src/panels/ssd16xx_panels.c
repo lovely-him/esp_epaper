@@ -7,6 +7,8 @@
 
 #include "ssd16xx_panels.h"
 
+#include "sdkconfig.h"
+
 #include "ssd16xx_regs.h"
 
 /*=============================================================================
@@ -74,13 +76,36 @@ static const epd_grp_set_t grp_56 = {
     },
 };
 
-/* TP 合计 17 帧 */
-static const epd_grp_set_t grp_17 = {
+/* partial 的 TP 由 menuconfig 的档位决定：g1.tp_a 恒为 1，其余随档位变 */
+#if defined(CONFIG_EPAPER_PARTIAL_FRAMES_2)
+static const epd_grp_set_t grp_partial = {
+    .g = {
+        {.tp_a = 0x00},
+        {.tp_a = 0x01, .tp_b = 0x01},
+    },
+};
+#elif defined(CONFIG_EPAPER_PARTIAL_FRAMES_4)
+static const epd_grp_set_t grp_partial = {
+    .g = {
+        {.tp_a = 0x02},
+        {.tp_a = 0x01, .tp_b = 0x01},
+    },
+};
+#elif defined(CONFIG_EPAPER_PARTIAL_FRAMES_17)
+static const epd_grp_set_t grp_partial = {
     .g = {
         {.tp_a = 0x0F},
         {.tp_a = 0x01, .tp_b = 0x01},
     },
 };
+#else /* CONFIG_EPAPER_PARTIAL_FRAMES_1 */
+static const epd_grp_set_t grp_partial = {
+    .g = {
+        {.tp_a = 0x00},
+        {.tp_a = 0x01},
+    },
+};
+#endif
 
 /* VCOM = -0.8V */
 static const epd_volt_t volt_vcom_08 = {
@@ -102,7 +127,7 @@ static const epd_volt_t volt_vcom_10 = {
            EPD_FR_PAIR(2, 2), EPD_FR_PAIR(2, 2)},
     .xon = {EPD_XON_QUAD(0, 0, 0, 0, 0, 0, 0, 0), EPD_XON_QUAD(0, 0, 0, 0, 0, 0, 0, 0),
             EPD_XON_QUAD(0, 0, 0, 0, 0, 0, 0, 0)},
-    .eopt = 0x22,
+    .eopt = SSD16XX_EOPT_POR,
     .vgh = 0x17,
     .vsh1 = 0x41,
     .vsh2 = 0xB0,
@@ -137,7 +162,7 @@ const epd_panel_desc_t epd_panel_gdey0154d67 = {
     .wave[EPD_REFRESH_PARTIAL] = {
         .name = "quad_hold",
         .vs = &vs_quad_hold,
-        .grp = &grp_17,
+        .grp = &grp_partial,
         .volt = &volt_vcom_10,
         /* 只显示：升压由 enter_mode 提前接上，这里选 Mode 2 且不断电 */
         .update_ctrl = SSD16XX_CTRL2_SELECT_M2 | SSD16XX_CTRL2_DISPLAY,

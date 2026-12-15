@@ -10,12 +10,28 @@ CONFIG_ESP_CONSOLE_UART_DEFAULT=n
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=4096
 
-# 探针：统计耗时、平面组合分布与错误次数
+# 16 MB Flash：划分出 13.94 MB 的 video 分区存放帧数据
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# 探针：总开关之下按需打开子开关
 CONFIG_EPAPER_PROBE=y
+CONFIG_EPAPER_PROBE_TIMING=y
+CONFIG_EPAPER_PROBE_COUNTERS=y
 CONFIG_EPAPER_PROBE_DUMP=y
+# 平面组合分布每次刷新要扫全帧做 4 次 popcount（实测 ~5.7 ms），
+# 只在分析画面构成时打开；测 FPS 与播放视频时必须关闭。
+CONFIG_EPAPER_PROBE_COMBO=n
 
-# 快刷配额档位数（1..8，见 Kconfig 说明）
-CONFIG_EPAPER_DRIVE_SLOTS=4
+# 快刷驱动次数：变化像素会被连续驱动这么多次，黑白分开配置（1..15）
+CONFIG_EPAPER_DRIVE_PULSES_BLACK=8
+CONFIG_EPAPER_DRIVE_PULSES_WHITE=8
 
-# 对照采集开关：跑 spi-diff 时需改为 y，平时保持关闭以免拖慢刷新
-CONFIG_EPAPER_SPI_TRACE=y
+# 快刷波形帧数：1 帧最快，播放视频时必须用这一档
+CONFIG_EPAPER_PARTIAL_FRAMES_1=y
+CONFIG_EPAPER_PARTIAL_FRAMES_4=n
+
+# 对照采集开关：做 spi-diff 字节对照时改为 y；
+# 测 FPS 或播放视频时必须为 n，否则软件 CRC 与串口打印会污染时间。
+CONFIG_EPAPER_SPI_TRACE=n

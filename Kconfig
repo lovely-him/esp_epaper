@@ -4,8 +4,33 @@ menu "ePaper"
         bool "启用运行期探针"
         default n
         help
-            统计刷新耗时、两个 RAM 平面的组合分布与错误次数。
-            关闭时全部探针宏展开为空，不产生代码与数据。
+            总开关。下面三个子开关控制具体统计哪类数据，
+            关闭总开关时全部探针宏展开为空，不产生代码与数据。
+
+    config EPAPER_PROBE_TIMING
+        bool "分段耗时统计"
+        depends on EPAPER_PROBE
+        default y
+        help
+            记录每次刷新各阶段耗时：掩码生成、平面下发、激活等待、配额扣减。
+            每次刷新约 7 次 esp_timer_get_time 调用，开销可忽略。
+
+    config EPAPER_PROBE_COUNTERS
+        bool "错误与流量计数"
+        depends on EPAPER_PROBE
+        default y
+        help
+            记录刷新次数、SPI 字节数、BUSY 超时次数与各类失败次数。
+            每次刷新几次自增，开销可忽略。
+
+    config EPAPER_PROBE_COMBO
+        bool "平面组合分布统计"
+        depends on EPAPER_PROBE
+        default n
+        help
+            统计两个 RAM 平面四种组合 (0,0) (0,1) (1,0) (1,1) 的占比。
+            需要逐字节做 4 次 popcount，5000 字节实测约 5.7 ms，
+            会明显拉低快刷帧率，只在分析画面构成时打开。
 
     config EPAPER_PROBE_DUMP
         bool "启用探针打印"
@@ -14,17 +39,51 @@ menu "ePaper"
         help
             导出 epd_probe_dump()。关闭可省下所有格式字符串。
 
-    config EPAPER_DRIVE_SLOTS
-        int "快刷配额档位数"
-        default 4
-        range 1 8
+    config EPAPER_DRIVE_PULSES_BLACK
+        int "白改黑时的驱动次数"
+        default 8
+        range 1 15
         help
-            每个像素可累积的未推帧数。像素变化时把全部档位置 1，
-            每完成一次刷新清掉一档，清零后停止驱动。
+            像素从白变黑时把它的驱动计数器置为该值，此后每次刷新减 1，
+            减到 0 停止驱动。次数越多残影越少，功耗与闪烁随之增加。
 
-            每档是一个 1bpp 平面，占 fb_size 字节；200x200 面板每档 5 KB。
-            上限 8：档位数等于 8 时每像素已占 1 字节，与朴素的 uint8
-            计数器同价，却还要多扫 7 遍平面，再大没有意义。
+            计数器为 4 位（4 个位平面，每像素共 4 bit），上限 15。
+            这里控制的是「重复几次激活」，不是波形内部的帧数。
+
+    config EPAPER_DRIVE_PULSES_WHITE
+        int "黑改白时的驱动次数"
+        default 8
+        range 1 15
+        help
+            像素从黑变白时的驱动次数，含义同上。
+
+            墨水在两个方向的翻转难度不同，因此黑白分开配置。
+
+    choice EPAPER_PARTIAL_FRAMES
+        prompt "快刷波形帧数"
+        default EPAPER_PARTIAL_FRAMES_1
+        help
+            厂家 partial 波形为 17 帧（g0 主推 15 帧 + g1 收尾 2 帧），
+            InkBoy 换成单帧以换取速度。各档一次扫描的耗时：
+              1 帧  ≈ 20 ms
+              2 帧  ≈ 45 ms
+              4 帧  ≈ 90 ms
+              17 帧 ≈ 384 ms（本板实测）
+
+            只影响 partial 波形，full 不受影响。
+
+        config EPAPER_PARTIAL_FRAMES_1
+            bool "1 帧（最快；InkBoy 实际使用）"
+
+        config EPAPER_PARTIAL_FRAMES_2
+            bool "2 帧"
+
+        config EPAPER_PARTIAL_FRAMES_4
+            bool "4 帧"
+
+        config EPAPER_PARTIAL_FRAMES_17
+            bool "17 帧（厂家原值，剂量最大）"
+    endchoice
 
     config EPAPER_SPI_TRACE
         bool "记录每次 SPI 下发（对照实验用）"

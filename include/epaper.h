@@ -10,9 +10,9 @@
  *   epd_device_t *dev;
  *   ESP_ERROR_CHECK(epd_init(&dev, &cfg, &my_panel));
  *   epd_fill(dev, 1);                                       // 1 = 白
- *   ESP_ERROR_CHECK(epd_refresh(dev, EPD_REFRESH_FULL));    // 整帧推到饱和
+ *   ESP_ERROR_CHECK(epd_refresh(dev, EPD_REFRESH_FULL, NULL));    // 整帧推到饱和
  *   epd_fill(dev, 0);                                       // 0 = 黑
- *   ESP_ERROR_CHECK(epd_refresh(dev, EPD_REFRESH_PARTIAL)); // 只推变化像素
+ *   ESP_ERROR_CHECK(epd_refresh(dev, EPD_REFRESH_PARTIAL, NULL)); // 只推变化像素
  * @endcode
  */
 
@@ -54,14 +54,17 @@ esp_err_t epd_fill(epd_device_t *dev, uint8_t color);
 esp_err_t epd_draw_bitmap(epd_device_t *dev, const uint8_t *buf, size_t len);
 
 /**
- * @brief 把面板恢复到初始状态。
- */
-esp_err_t epd_panel_reset(epd_device_t *dev);
-
-/**
  * @brief 按刷新模式写入平面并触发一次显示。
+ *
+ * PARTIAL 模式下，每个变化的像素会获得一份驱动配额（白改黑/黑改白各自的
+ * 初始次数由 menuconfig 决定），每次刷新消耗一次，归零后不再驱动。
+ *
+ * 驱动停止后需要继续以同一模式调用本函数，直到 `more` 返回 false：
+ * 最后一批像素消耗完的那一帧会自动以全 HOLD 掩码收尾，再往后调用直接返回。
+ *
+ * @param more 可为 NULL；非 NULL 时返回 true 表示还有待驱动内容，需要继续调用
  */
-esp_err_t epd_refresh(epd_device_t *dev, epd_refresh_mode_t mode);
+esp_err_t epd_refresh(epd_device_t *dev, epd_refresh_mode_t mode, bool *more);
 
 /** 让面板进入深度睡眠（之后需重新 `epd_init`）。 */
 esp_err_t epd_sleep(epd_device_t *dev);

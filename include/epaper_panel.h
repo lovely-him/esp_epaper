@@ -30,9 +30,7 @@
 /** 时间组的数量 */
 #define EPD_GRP_COUNT  12
 
-/**
- * @brief 波形表里 2bit 电平编码。
- */
+/** 波形表里 2bit 电平编码。 */
 typedef enum {
     EPD_VS_VSS  = 0, /**< 00 源极接地，不驱动 */
     EPD_VS_VSH1 = 1, /**< 01 正向，推黑 */
@@ -135,18 +133,15 @@ typedef struct {
     uint8_t vcom;   /**< → 0x2C */
 } epd_volt_t;
 
-/**
- * @brief 刷新语义：按「驱动哪些像素」区分，与区域大小无关。
- */
+/** 刷新语义：按「驱动哪些像素」区分，与区域大小无关。 */
 typedef enum {
     EPD_REFRESH_FULL = 0,       /**< 所有像素都推到饱和（长波形，帧数多） */
     EPD_REFRESH_PARTIAL,        /**< 只驱动与上一帧不同的像素（短波形，帧数少） */
     EPD_REFRESH_MODE_COUNT,
+    EPD_REFRESH_NONE = EPD_REFRESH_MODE_COUNT,
 } epd_refresh_mode_t;
 
-/**
- * @brief 一套波形 = 电平 + 时间 + 电压 + 两条控制字节。
- */
+/** 一套波形 = 电平 + 时间 + 电压 + 两条控制字节。 */
 typedef struct {
     const char          *name;  /**< 日志与探针里显示的名字 */
     const epd_vs_set_t  *vs;    /**< NULL 表示走控制器 OTP 内置波形，不写表 */
@@ -157,9 +152,7 @@ typedef struct {
     epd_refresh_mode_t mode;    /**< 决定 epd_refresh 走哪条流程 */
 } epd_wave_t;
 
-/**
- * @brief 下发顺序的字节布局。
- */
+/** 下发顺序的字节布局。 */
 typedef struct __attribute__((packed)) {
     epd_vs_set_t  vs;
     epd_grp_set_t grp;
@@ -223,10 +216,7 @@ static inline uint8_t epd_wave_rp(const epd_wave_t *w, int grp)
     return w->grp->g[grp].rp;
 }
 
-/**
- * @brief 取组 `grp` 的帧率选择值（0..7）。
- * 打包方式：`fr[0]` 高半字节 = FR[0]，低半字节 = FR[1]。
- */
+/** 取组 `grp` 的帧率选择值（0..7）；高半字节 = FR[0]，低半字节 = FR[1]。 */
 static inline uint8_t epd_wave_fr(const epd_wave_t *w, int grp)
 {
     uint8_t b;
@@ -237,9 +227,7 @@ static inline uint8_t epd_wave_fr(const epd_wave_t *w, int grp)
     return EPD_FR_GET(b, grp & 1);
 }
 
-/**
- * @brief 取组 `grp` 的全 gate 开启位；`cd` = 0 指 A/B 相，1 指 C/D 相。
- */
+/** 取组 `grp` 的全 gate 开启位；`cd` = 0 指 A/B 相，1 指 C/D 相。 */
 static inline uint8_t epd_wave_xon(const epd_wave_t *w, int grp, int cd)
 {
     if (w == NULL || w->volt == NULL || grp < 0 || grp >= EPD_GRP_COUNT) {
@@ -248,9 +236,7 @@ static inline uint8_t epd_wave_xon(const epd_wave_t *w, int grp, int cd)
     return EPD_XON_GET(w->volt->xon[grp >> 2], grp & 3, cd);
 }
 
-/**
- * @brief 所有相的 TP 之和 = 单次扫描的帧周期数。
- */
+/** 所有相的 TP 之和 = 单次扫描的帧周期数。 */
 static inline int epd_wave_tp_sum(const epd_wave_t *w)
 {
     int sum = 0;
@@ -264,19 +250,15 @@ static inline int epd_wave_tp_sum(const epd_wave_t *w)
     return sum;
 }
 
-/**
- * @brief 把三个集合拼成 159 字节下发顺序。
- */
-static inline void epd_wave_pack(const epd_wave_t *w, uint8_t out[EPD_WAVE_BYTES])
+/** 把三个集合拼成 159 字节下发顺序。 */
+static inline void epd_wave_pack(const epd_wave_t *w, epd_wave_bin_t *bin)
 {
-    epd_wave_bin_t bin;
-    memset(&bin, 0, sizeof(bin));
+    memset(bin, 0, sizeof(*bin));
     if (w != NULL && w->vs != NULL && w->grp != NULL && w->volt != NULL) {
-        bin.f.vs = *w->vs;
-        bin.f.grp = *w->grp;
-        bin.f.volt = *w->volt;
+        bin->f.vs = *w->vs;
+        bin->f.grp = *w->grp;
+        bin->f.volt = *w->volt;
     }
-    memcpy(out, bin.raw, EPD_WAVE_BYTES);
 }
 
 /** 电平编码的可读名字，调试打印用 */
@@ -291,9 +273,7 @@ static inline const char *epd_vs_name(epd_vs_t v)
     }
 }
 
-/**
- * @brief 一块屏的全部静态参数。
- */
+/** 一块屏的全部静态参数。 */
 typedef struct {
     const char *name;                           /**< 注册名，如 "GDEY0154D67" */
     uint16_t width, height;                     /**< 逻辑像素，不要求 8 的倍数 */

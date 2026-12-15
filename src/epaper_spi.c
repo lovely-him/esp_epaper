@@ -9,7 +9,6 @@
 #include <string.h>
 
 #include "esp_log.h"
-#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -63,6 +62,14 @@ static void epd_trace_emit(bool is_cmd, uint8_t cmd, const uint8_t *p, size_t n)
 #define EPD_TRACE_DATA(p, n) ((void)0)
 #endif /* CONFIG_EPAPER_SPI_TRACE */
 
+/*
+ * 从进入 `epd_spi_wait_busy` 到 BUSY 真正拉高的上限。
+ *
+ * 控制器收到 `0x20` 之后要过几百微秒才把 BUSY 拉高；等不到就说明这次操作本来就不产生脉冲
+ * （如硬复位后的空窗），直接按空闲返回。
+ */
+#define EPD_BUSY_RISE_TIMEOUT_MS  10u
+
 /* ── 内部小工具 ─────────────────────────────────────────────────── */
 
 /** 单次传输，自动按 EPD_SPI_CHUNK 切分 */
@@ -84,6 +91,41 @@ static esp_err_t tx(epd_spi_t *s, const void *buf, size_t len)
         len -= n;
     }
     return ESP_OK;
+}
+
+/* BUSY 双边沿中断：配对一次完整的「忙电平 → 回落」脉冲 */
+static void epd_busy_isr(void *arg)
+{
+    epd_spi_t *spi = (epd_spi_t *)arg;
+    const int busy_level = spi->busy_active_high ? 1 : 0;
+    const int level = gpio_get_level((gpio_num_t)spi->pin_busy);
+    bool rise = false;
+    bool done = false;
+
+    portENTER_CRITICAL_ISR(&spi->busy_lock);
+    if (spi->busy_armed) {
+        if (level == busy_level) {
+            if (!spi->busy_rise) {
+                spi->busy_rise = true;
+                rise = true;
+            }
+        } else if (spi->busy_rise && !spi->busy_done) {
+            spi->busy_done = true;
+            done = true;
+        }
+    }
+    portEXIT_CRITICAL_ISR(&spi->busy_lock);
+
+    BaseType_t woken = pdFALSE;
+    if (rise) {
+        xSemaphoreGiveFromISR(spi->busy_rise_sem, &woken);
+    }
+    if (done) {
+        xSemaphoreGiveFromISR(spi->busy_done_sem, &woken);
+    }
+    if (woken) {
+        portYIELD_FROM_ISR();
+    }
 }
 
 /* ── 对外接口 ───────────────────────────────────────────────────── */
@@ -108,10 +150,10 @@ esp_err_t epd_spi_init(epd_spi_t *spi, const epd_config_t *cfg)
     spi->busy_active_high = cfg->busy_active_high;
     spi->host = cfg->spi_host;
 
-    /* 输出引脚：DC / CS / RST —— 全部必填，无条件配置 */
+    /* 输出引脚：DC / RST */
     gpio_config_t out = {
         .mode = GPIO_MODE_OUTPUT,
-        .pin_bit_mask = (1ULL << cfg->pin_dc) | (1ULL << cfg->pin_cs) | (1ULL << cfg->pin_rst),
+        .pin_bit_mask = (1ULL << cfg->pin_dc) | (1ULL << cfg->pin_rst),
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
@@ -120,16 +162,15 @@ esp_err_t epd_spi_init(epd_spi_t *spi, const epd_config_t *cfg)
     if (ret != ESP_OK) {
         return ret;
     }
-    gpio_set_level((gpio_num_t)cfg->pin_cs, 1);
     gpio_set_level((gpio_num_t)cfg->pin_dc, 1);
 
-    /* 输入引脚：BUSY */
+    /* 输入引脚：BUSY（双边沿中断） */
     gpio_config_t in = {
         .mode = GPIO_MODE_INPUT,
         .pin_bit_mask = (1ULL << cfg->pin_busy),
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
+        .intr_type = GPIO_INTR_ANYEDGE,
     };
     ret = gpio_config(&in);
     if (ret != ESP_OK) {
@@ -153,8 +194,8 @@ esp_err_t epd_spi_init(epd_spi_t *spi, const epd_config_t *cfg)
 
     spi_device_interface_config_t dev = {
         .clock_speed_hz = (int)cfg->spi_hz,
-        .mode = 0,           /* CPOL=0 CPHA=0 */
-        .spics_io_num = -1,  /* CS 由软件控制 */
+        .mode = 0,                   /* CPOL=0 CPHA=0 */
+        .spics_io_num = cfg->pin_cs, /* 硬件片选 */
         .queue_size = 1,
     };
     ret = spi_bus_add_device((spi_host_device_t)cfg->spi_host, &dev, &spi->dev);
@@ -162,6 +203,28 @@ esp_err_t epd_spi_init(epd_spi_t *spi, const epd_config_t *cfg)
         ESP_LOGE(TAG, "spi_bus_add_device failed: %s", esp_err_to_name(ret));
         spi_bus_free((spi_host_device_t)cfg->spi_host);
         spi->dev = NULL;
+        return ret;
+    }
+
+    spi->busy_lock = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
+    spi->busy_rise_sem = xSemaphoreCreateBinary();
+    spi->busy_done_sem = xSemaphoreCreateBinary();
+    if (spi->busy_rise_sem == NULL || spi->busy_done_sem == NULL) {
+        ESP_LOGE(TAG, "busy semaphore alloc failed");
+        epd_spi_deinit(spi);
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_err_t isr_ret = gpio_install_isr_service(0);
+    if (isr_ret != ESP_OK && isr_ret != ESP_ERR_INVALID_STATE) {
+        ESP_LOGE(TAG, "gpio_install_isr_service failed: %s", esp_err_to_name(isr_ret));
+        epd_spi_deinit(spi);
+        return isr_ret;
+    }
+    ret = gpio_isr_handler_add((gpio_num_t)cfg->pin_busy, epd_busy_isr, spi);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "gpio_isr_handler_add failed: %s", esp_err_to_name(ret));
+        epd_spi_deinit(spi);
         return ret;
     }
 
@@ -174,6 +237,16 @@ void epd_spi_deinit(epd_spi_t *spi)
 {
     if (spi == NULL) {
         return;
+    }
+    spi->busy_armed = false;
+    gpio_isr_handler_remove((gpio_num_t)spi->pin_busy);
+    if (spi->busy_rise_sem != NULL) {
+        vSemaphoreDelete(spi->busy_rise_sem);
+        spi->busy_rise_sem = NULL;
+    }
+    if (spi->busy_done_sem != NULL) {
+        vSemaphoreDelete(spi->busy_done_sem);
+        spi->busy_done_sem = NULL;
     }
     if (spi->dev != NULL) {
         spi_bus_remove_device(spi->dev);
@@ -192,7 +265,6 @@ esp_err_t epd_spi_cmd(epd_spi_t *spi, uint8_t cmd, const uint8_t *data, size_t l
     }
 
     esp_err_t ret;
-    gpio_set_level((gpio_num_t)spi->pin_cs, 0); /* CS 低 = 有效 */
     gpio_set_level((gpio_num_t)spi->pin_dc, 0); /* DC 低 = 命令 */
     EPD_TRACE_CMD(cmd);
     ret = tx(spi, &cmd, 1);
@@ -201,7 +273,6 @@ esp_err_t epd_spi_cmd(epd_spi_t *spi, uint8_t cmd, const uint8_t *data, size_t l
         EPD_TRACE_DATA(data, len);
         ret = tx(spi, data, len);
     }
-    gpio_set_level((gpio_num_t)spi->pin_cs, 1); /* CS 高 = 无效 */
     return ret;
 }
 
@@ -225,16 +296,37 @@ esp_err_t epd_spi_wait_busy(epd_spi_t *spi, uint32_t timeout_ms)
     }
 
     const int busy_level = spi->busy_active_high ? 1 : 0;
-    const uint32_t deadline_us = timeout_ms * 1000u;
-    uint32_t waited_us = 0;
 
-    while (gpio_get_level((gpio_num_t)spi->pin_busy) == busy_level) {
-        esp_rom_delay_us(100);
-        waited_us += 100;
-        if (waited_us > deadline_us) {
-            ESP_LOGE(TAG, "busy timeout after %lu us", (unsigned long)waited_us);
-            return ESP_ERR_TIMEOUT;
-        }
+    /* 清掉上一次残留的完成信号 */
+    xSemaphoreTake(spi->busy_rise_sem, 0);
+    xSemaphoreTake(spi->busy_done_sem, 0);
+
+    portENTER_CRITICAL(&spi->busy_lock);
+    spi->busy_rise = (gpio_get_level((gpio_num_t)spi->pin_busy) == busy_level);
+    spi->busy_done = false;
+    spi->busy_armed = true;
+    portEXIT_CRITICAL(&spi->busy_lock);
+
+    /* 尚未见到忙电平：等上升沿。等不到说明这次操作不产生 BUSY 脉冲。 */
+    if (!spi->busy_rise &&
+        xSemaphoreTake(spi->busy_rise_sem, pdMS_TO_TICKS(EPD_BUSY_RISE_TIMEOUT_MS)) != pdTRUE) {
+        portENTER_CRITICAL(&spi->busy_lock);
+        spi->busy_armed = false;
+        portEXIT_CRITICAL(&spi->busy_lock);
+        return ESP_OK;
     }
+
+    /* 已见到忙电平：阻塞等待回落，期间 CPU 让给其他任务 */
+    if (xSemaphoreTake(spi->busy_done_sem, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+        portENTER_CRITICAL(&spi->busy_lock);
+        spi->busy_armed = false;
+        portEXIT_CRITICAL(&spi->busy_lock);
+        ESP_LOGE(TAG, "busy timeout after %lu ms", (unsigned long)timeout_ms);
+        return ESP_ERR_TIMEOUT;
+    }
+
+    portENTER_CRITICAL(&spi->busy_lock);
+    spi->busy_armed = false;
+    portEXIT_CRITICAL(&spi->busy_lock);
     return ESP_OK;
 }
