@@ -135,13 +135,12 @@ void epd_probe_dump(void)
              (r->wave != NULL) ? r->wave : "(none)", r->tp_sum, r->update_ctrl, r->border,
              (unsigned long)(r->duration_us / 1000u),
              (unsigned long)(r->duration_us % 1000u));
-    ESP_LOGI(TAG, "stage mask=%lu plane=%lu prepare=%lu act=%lu budget=%lu prev=%lu us",
+    ESP_LOGI(TAG, "stage mask=%lu plane=%lu prepare=%lu act=%lu budget=%lu us",
              (unsigned long)r->stage_us[EPD_PROBE_STAGE_MASK],
              (unsigned long)r->stage_us[EPD_PROBE_STAGE_PLANE],
              (unsigned long)r->stage_us[EPD_PROBE_STAGE_PREPARE],
              (unsigned long)r->stage_us[EPD_PROBE_STAGE_ACTIVATE],
-             (unsigned long)r->stage_us[EPD_PROBE_STAGE_BUDGET],
-             (unsigned long)r->stage_us[EPD_PROBE_STAGE_PREV]);
+             (unsigned long)r->stage_us[EPD_PROBE_STAGE_BUDGET]);
 #endif
 #if CONFIG_EPAPER_PROBE_COMBO
     {

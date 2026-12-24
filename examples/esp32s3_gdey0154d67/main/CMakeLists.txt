@@ -6,6 +6,12 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../video/video_info.h")
 endif()
 
 idf_component_register(
-    SRCS "app_main.c"
+    SRCS
+        "app_main.c"
+        "test_common.c"
+        "test_full.c"
+        "test_partial.c"
+        "test_gray.c"
+        "test_calib.c"
     INCLUDE_DIRS "." ${video_incs}
 )

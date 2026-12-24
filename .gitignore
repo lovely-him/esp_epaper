@@ -107,7 +107,7 @@ Temporary Items
 *.icloud
 
 ### VisualStudioCode ###
-.vscode/*
+.vscode
 !.vscode/settings.json
 !.vscode/tasks.json
 !.vscode/launch.json
@@ -143,5 +143,6 @@ examples/esp32s3_inkboy/
 tools/verify-wave/
 .github/prompts/
 .github/skills/
+.github/wiki/
 examples/*/video/
-tools/video2epd/Bad_Apple_480x360.mp4
+tools/video2epd/resource/

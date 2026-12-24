@@ -48,6 +48,18 @@
 #define SSD16XX_CTRL2_DIS_ANALOG  (1u << 1) /**< 关闭升压 */
 #define SSD16XX_CTRL2_DIS_CLK     (1u << 0) /**< 关闭时钟 */
 
+/** OTP Mode 1 全刷：升压 + 载温/载 OTP 全刷表 + 显示 + 断电 */
+#define SSD16XX_CTRL2_OTP_FULL                                                         \
+    (SSD16XX_CTRL2_EN_CLK | SSD16XX_CTRL2_EN_ANALOG | SSD16XX_CTRL2_LOAD_TEMP |        \
+     SSD16XX_CTRL2_LOAD_LUT | SSD16XX_CTRL2_DISPLAY | SSD16XX_CTRL2_DIS_ANALOG |       \
+     SSD16XX_CTRL2_DIS_CLK)
+
+/** OTP Mode 2 局刷：同上，但选 Mode 2 */
+#define SSD16XX_CTRL2_OTP_PARTIAL                                                      \
+    (SSD16XX_CTRL2_EN_CLK | SSD16XX_CTRL2_EN_ANALOG | SSD16XX_CTRL2_LOAD_TEMP |        \
+     SSD16XX_CTRL2_LOAD_LUT | SSD16XX_CTRL2_SELECT_M2 | SSD16XX_CTRL2_DISPLAY |         \
+     SSD16XX_CTRL2_DIS_ANALOG | SSD16XX_CTRL2_DIS_CLK)
+
 /* ── 0x01 第 3 字节 · B[2:0] —— 手册 P24 ────────────────────────── */
 #define SSD16XX_SCAN_TB  (1u << 0) /**< 1 = 扫描 G199→G0（上下镜像） */
 #define SSD16XX_SCAN_SM  (1u << 1) /**< 1 = gate 交错顺序 */

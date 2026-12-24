@@ -1,0 +1,45 @@
+menu "GDEY0154D67 example tests"
+
+    config EXAMPLE_TEST_FULL
+        bool "F 刷测试：F1/F2 白黑 + F3/F4 方向标"
+        default n
+
+    config EXAMPLE_TEST_OTP
+        bool "OTP 测试：F 刷 + P 刷（控制器内建波形）"
+        depends on EPAPER_ENABLE_PARTIAL
+        default n
+        help
+            使用内置 GDEY0154D67 面板的 OTP 槽（FULL_OTP=0xF7 / PARTIAL_OTP=0xFF），
+            复用 test_full_run() 与 test_partial_run()，依次跑 F1–F4 和 P1–P8。
+
+    config EXAMPLE_TEST_PARTIAL
+        bool "P 刷测试：P1-P8 方块增删（自包含方向标 + FULL）"
+        depends on EPAPER_ENABLE_PARTIAL
+        default n
+
+    config EXAMPLE_TEST_GRAY
+        bool "GRAY 测试：4 级竖条 + 中途重定向（自包含 FULL 白）"
+        depends on EPAPER_ENABLE_GRAY
+        default n
+
+    config EXAMPLE_TEST_CALIB
+        bool "CAL 校准测试：端点梯尺 + 4×4 十二跃迁矩阵（自包含 FULL 白）"
+        depends on EPAPER_ENABLE_GRAY
+        default n
+
+    config EXAMPLE_TEST_FP
+        bool "FP 测试：FULL 黑后 PARTIAL 白"
+        depends on EPAPER_ENABLE_PARTIAL
+        default n
+
+    config EXAMPLE_TEST_BENCH
+        bool "bench：连续局刷 200 帧（自包含 FULL 白）"
+        depends on EPAPER_ENABLE_PARTIAL
+        default n
+
+    config EXAMPLE_TEST_VIDEO
+        bool "video：播放视频（自包含 FULL 白，需要 video_info.h）"
+        depends on EPAPER_ENABLE_PARTIAL
+        default n
+
+endmenu

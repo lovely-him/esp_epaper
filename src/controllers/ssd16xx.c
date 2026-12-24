@@ -134,7 +134,7 @@ static esp_err_t ssd16xx_init(epd_device_t *dev)
         }
     }
 
-    ESP_LOGI(TAG, "init %s %ux%u mux=%u scan=0x%02X entry=0x%02X", pd->name, pd->width,
+    ESP_LOGD(TAG, "init %s %ux%u mux=%u scan=0x%02X entry=0x%02X", pd->name, pd->width,
              pd->height, pd->mux, pd->scan_dir, pd->entry_mode);
     return ESP_OK;
 }
@@ -161,7 +161,7 @@ static esp_err_t ssd16xx_enter_mode(epd_device_t *dev, const epd_wave_t *wave)
     }
 
     /* OTP 内建波形：温度与波形的装载由 refresh 时的 0x22 完成，这里既不写表也不预载 */
-    if (wave->vs == NULL) {
+    if (epd_refresh_is_otp(wave->mode)) {
         return ESP_OK;
     }
 
@@ -203,7 +203,7 @@ static esp_err_t ssd16xx_enter_mode(epd_device_t *dev, const epd_wave_t *wave)
         return ret;
     }
 
-    if (wave->mode == EPD_REFRESH_PARTIAL) {
+    if (wave->mode != EPD_REFRESH_FULL) {
         /* 显式关掉 RAM 自动乒乓 */
         const uint8_t opts[10] = {0};
         ret = cmd(dev, SSD16XX_CMD_DISPLAY_OPTION, opts, sizeof(opts));

@@ -1,5 +1,89 @@
 menu "ePaper"
 
+    config EPAPER_ENABLE_PARTIAL
+        bool "启用 P 刷（二值逐帧，PARTIAL）"
+        default n
+        help
+            打开后编译 PARTIAL 刷新（K/W 两档逐帧推进）：
+            额外分配两个 1bpp 掩码平面与 4 层驱动计数器。
+
+            关闭后 EPD_REFRESH_PARTIAL 及对应实现、缓冲都不编译。
+
+    config EPAPER_ENABLE_GRAY
+        bool "启用 P 刷灰度（4 级逐帧，GRAY）"
+        default n
+        help
+            打开后编译 GRAY 刷新（K/D/L/W 四档逐帧推进）：
+            额外分配 2bpp 画布、每像素 2 字节的灰度状态、
+            活跃位图与上一帧目标副本。
+
+            关闭后灰度 API、类型及对应实现、缓冲都不编译。
+
+    menu "灰度 dose 表（单位：一次扫描 = 一剂）"
+        depends on EPAPER_ENABLE_GRAY
+        comment "范围 1..8（安全上限，与 InkBoy 对齐；4 位 remaining 技术上限 15）；对角线固定 0；标定后按实测填"
+
+        config EPAPER_GRAY_DOSE_KD
+            int "K → D（黑到暗灰）"
+            range 1 8
+            default 1
+
+        config EPAPER_GRAY_DOSE_KL
+            int "K → L（黑到亮灰）"
+            range 1 8
+            default 2
+
+        config EPAPER_GRAY_DOSE_KW
+            int "K → W（黑到白）"
+            range 1 8
+            default 3
+
+        config EPAPER_GRAY_DOSE_DK
+            int "D → K（暗灰到黑）"
+            range 1 8
+            default 1
+
+        config EPAPER_GRAY_DOSE_DL
+            int "D → L（暗灰到亮灰）"
+            range 1 8
+            default 1
+
+        config EPAPER_GRAY_DOSE_DW
+            int "D → W（暗灰到白）"
+            range 1 8
+            default 2
+
+        config EPAPER_GRAY_DOSE_LK
+            int "L → K（亮灰到黑）"
+            range 1 8
+            default 2
+
+        config EPAPER_GRAY_DOSE_LD
+            int "L → D（亮灰到暗灰）"
+            range 1 8
+            default 1
+
+        config EPAPER_GRAY_DOSE_LW
+            int "L → W（亮灰到白）"
+            range 1 8
+            default 1
+
+        config EPAPER_GRAY_DOSE_WK
+            int "W → K（白到黑）"
+            range 1 8
+            default 3
+
+        config EPAPER_GRAY_DOSE_WD
+            int "W → D（白到暗灰）"
+            range 1 8
+            default 2
+
+        config EPAPER_GRAY_DOSE_WL
+            int "W → L（白到亮灰）"
+            range 1 8
+            default 1
+    endmenu
+
     config EPAPER_PROBE
         bool "启用运行期探针"
         default n
@@ -41,26 +125,32 @@ menu "ePaper"
 
     config EPAPER_DRIVE_PULSES_BLACK
         int "白改黑时的驱动次数"
+        depends on EPAPER_ENABLE_PARTIAL
         default 8
-        range 1 15
+        range 1 8
         help
             像素从白变黑时把它的驱动计数器置为该值，此后每次刷新减 1，
             减到 0 停止驱动。次数越多残影越少，功耗与闪烁随之增加。
 
-            计数器为 4 位（4 个位平面，每像素共 4 bit），上限 15。
+            上限收在 8（与参考实现 InkBoy 的 DITHER_PULSES_MAX 一致）；
+            计数器位宽虽为 4 bit（技术上限 15），但过推有面板损伤/
+            不可逆残影风险，不要调大。
             这里控制的是「重复几次激活」，不是波形内部的帧数。
 
     config EPAPER_DRIVE_PULSES_WHITE
         int "黑改白时的驱动次数"
+        depends on EPAPER_ENABLE_PARTIAL
         default 8
-        range 1 15
+        range 1 8
         help
             像素从黑变白时的驱动次数，含义同上。
 
-            墨水在两个方向的翻转难度不同，因此黑白分开配置。
+            墨水在两个方向的翻转难度不同，因此黑白分开配置。上限同上
+            （1..8，过推有面板损伤风险）。
 
     choice EPAPER_PARTIAL_FRAMES
         prompt "快刷波形帧数"
+        depends on EPAPER_ENABLE_PARTIAL || EPAPER_ENABLE_GRAY
         default EPAPER_PARTIAL_FRAMES_1
         help
             厂家 partial 波形为 17 帧（g0 主推 15 帧 + g1 收尾 2 帧），
@@ -70,7 +160,8 @@ menu "ePaper"
               4 帧  ≈ 90 ms
               17 帧 ≈ 384 ms（本板实测）
 
-            只影响 partial 波形，full 不受影响。
+            影响 partial 与 gray 波形（两者共用同一组时间结构），
+            full 不受影响。
 
         config EPAPER_PARTIAL_FRAMES_1
             bool "1 帧（最快；InkBoy 实际使用）"

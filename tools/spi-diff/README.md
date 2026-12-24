@@ -22,10 +22,10 @@
 
 | 工程 | 文件 | 宏 |
 |---|---|---|
-| esp_epaper | `src/epaper_spi.c` | `EPD_SPI_TRACE` |
-| InkBoy 组件 | `components/ssd1681_fast/ssd1681_fast.c` | `SSD1681_SPI_TRACE` |
+| esp_epaper | `src/epaper_spi.c` | `EPD_SPI_TRACE`（由 `CONFIG_EPAPER_SPI_TRACE` 控制，默认 n） |
+| InkBoy 组件 | `components/ssd1681_fast/ssd1681_fast.c` | `SSD1681_SPI_TRACE`（默认 1） |
 
-都默认为 `1`，发布前改成 `0` 即可完全编译掉。
+关掉后 trace 完全编译掉。
 
 trace 必须挂在 **SPI 唯一出口**上（`epd_spi_cmd()` / `transfer()`），否则会漏掉绕过路径的命令。
 
@@ -43,6 +43,9 @@ trace 必须挂在 **SPI 唯一出口**上（`epd_spi_cmd()` / `transfer()`）�
 
 `capture` 会依次做：释放串口（杀掉残留 monitor）→ `idf.py build flash` →
 用 `idf.py monitor` 采集到文件 → 打印 `[SPI]` 行数与段落列表。
+
+`--seconds` 是**最长等待时间**：固件打印 `== CAPTURE DONE` 后脚本检测到会自动收尾
+（通常几秒内结束，不会傻等满时长）；中途按 Ctrl+C 也会优雅退出并照常打印已采到的统计。
 
 **用 monitor 而不是 `cat` 的原因**：monitor 在打开串口后会复位目标，
 日志从 bootloader 第一行开始，不会漏掉 `epd_init()` 阶段下发的命令。
@@ -63,7 +66,7 @@ idf.py -p /dev/ttyACM0 build flash monitor --disable-auto-color | tee ./tmp/ours
 
 ```bash
 ./spi_diff.py diff ./tmp/ours.log ./tmp/ink.log
-./spi_diff.py diff ./tmp/ours.log ./tmp/ink.log --seg F1,P1         # 只看指定段
+./spi_diff.py diff ./tmp/ours.log ./tmp/ink.log --seg F1,P1,G1      # 只看指定段
 ./spi_diff.py diff ./tmp/ours.log ./tmp/ink.log --full             # 附带完整序列
 ./spi_diff.py diff ./tmp/ours.log ./tmp/ink.log --a-name ours --b-name inkboy
 ```
@@ -97,13 +100,14 @@ P1            13       21  DIFF
 ```
 == F1 full white     全刷
 == P1 partial add    局刷
+== G1 bars           灰度对照
 == CAPTURE DONE      采集中止点
 ```
 
 **标记必须打在动作之前。** 如果打在动作之后（比如放在日志函数的尾部），
 切出来的段会整体错位一段——症状是"全白帧"的 CRC 竟然是全黑的值。
 
-两个工程使用同样的标记名（`F1..F4`、`P1..P8`），工具才能对齐。
+两个工程使用同样的标记名（`F1..F4`、`P1..P8`、`G0..G3`），工具才能对齐。
 
 ## CRC32 自查
 

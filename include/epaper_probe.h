@@ -21,8 +21,7 @@ typedef enum {
     EPD_PROBE_STAGE_PLANE,    /**< 两个平面的 SPI 下发 */
     EPD_PROBE_STAGE_PREPARE,  /**< 平面组合统计（仅探针开启时存在） */
     EPD_PROBE_STAGE_ACTIVATE, /**< 激活与 BUSY 等待，应等于 `duration_us` */
-    EPD_PROBE_STAGE_BUDGET,   /**< 配额扣减 */
-    EPD_PROBE_STAGE_PREV,     /**< 屏上内容快照更新 */
+    EPD_PROBE_STAGE_BUDGET,   /**< 显示后回写：配额/灰度状态与屏上快照 */
     EPD_PROBE_STAGE_COUNT,
 } epd_probe_stage_t;
 

@@ -6,6 +6,7 @@
 idf_component_register(
     SRCS
         "src/epaper.c"
+        "src/epaper_mode.c"
         "src/epaper_probe.c"
         "src/epaper_spi.c"
         "src/epaper_registry.c"

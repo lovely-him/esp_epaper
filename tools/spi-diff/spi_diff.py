@@ -4,7 +4,7 @@ spi-diff：对比电子纸驱动的 SPI 下发序列。
 
 子命令：
     spi-diff capture <工程目录> <输出日志> [--seconds N] [--port P]
-    spi-diff diff    <日志A> <日志B> [--seg F1,P1] [--full]
+    spi-diff diff    <日志A> <日志B> [--seg F1,P1,G1] [--full]
 
 日志由板端 trace 产生，格式见 README。
 """
@@ -21,6 +21,7 @@ import time
 
 RE_SEG_P = re.compile(r'==\s*(P\d+)\s+partial', re.I)
 RE_SEG_F = re.compile(r'==\s*(F\d+)\b', re.I)
+RE_SEG_G = re.compile(r'==\s*(G\d+)\b', re.I)
 RE_SEG_DONE = re.compile(r'==\s*CAPTURE\s+DONE', re.I)
 
 RE_LINE_C = re.compile(r'^\[SPI\]\s+C\s+([0-9A-Fa-f]{2})\s*$')
@@ -36,6 +37,9 @@ def seg_name(line):
     if m:
         return m.group(1).upper()
     m = RE_SEG_F.search(line)
+    if m:
+        return m.group(1).upper()
+    m = RE_SEG_G.search(line)
     if m:
         return m.group(1).upper()
     if RE_SEG_DONE.search(line):
@@ -100,7 +104,7 @@ def cmd_diff(args):
 
     common = [s for s in order_a if s in segs_b and s != PRE_SEG]
     if not common:
-        print('spi-diff: 两份日志没有可对齐的段落，检查 == F1 / == P1 标记', file=sys.stderr)
+        print('spi-diff: 两份日志没有可对齐的段落，检查 == F1 / == P1 / == G1 标记', file=sys.stderr)
         return 2
 
     want = None
@@ -157,6 +161,17 @@ def cmd_diff(args):
     return 0 if not diffs else 1
 
 
+def _log_has_done(path):
+    """输出文件末尾是否已出现 `== CAPTURE DONE`（日志在采集过程中逐行写入）。"""
+    try:
+        size = os.path.getsize(path)
+        with open(path, 'rb') as fh:
+            fh.seek(max(0, size - 8192))
+            return b'== CAPTURE DONE' in fh.read()
+    except OSError:
+        return False
+
+
 def cmd_capture(args):
     proj = os.path.abspath(args.project)
     out = os.path.abspath(args.out)
@@ -187,33 +202,53 @@ def cmd_capture(args):
     subprocess.run(['stty', '-F', args.port, '115200', 'raw', '-echo', '-ixon',
                     'min', '1', 'time', '0'], stderr=subprocess.DEVNULL)
 
-    print('>>> 采集 %ds -> %s' % (args.seconds, out), flush=True)
+    print('>>> 采集（最长 %ds）-> %s' % (args.seconds, out), flush=True)
 
     # 用 monitor 而不是 cat：monitor 打开串口后会复位目标，因此日志从
     # bootloader 第一行开始，不会漏掉上电阶段的命令。
     # monitor 要求 stdin 是 TTY，脚本里用 pty 提供。
+    # 结束条件三选一：看到 == CAPTURE DONE / 达到 --seconds 上限 / 手动 Ctrl+C。
     master_fd, slave_fd = pty.openpty()
+    stop_reason = '超时'
     with open(out, 'wb') as fh:
         proc = subprocess.Popen(['idf.py', '-p', args.port, 'monitor', '--disable-auto-color'],
                                 cwd=proj, stdin=slave_fd, stdout=fh, stderr=subprocess.STDOUT)
         os.close(slave_fd)
         try:
-            proc.wait(timeout=args.seconds)
-        except subprocess.TimeoutExpired:
-            os.write(master_fd, b'\x1d')  # Ctrl+]：monitor 的正常退出键
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+            deadline = time.monotonic() + args.seconds
+            while True:
+                if proc.poll() is not None:
+                    stop_reason = 'monitor 已退出'
+                    break
+                if _log_has_done(out):
+                    time.sleep(0.3)  # 让末尾日志刷完
+                    stop_reason = '检测到 CAPTURE DONE'
+                    break
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.1)
+        except KeyboardInterrupt:
+            stop_reason = 'Ctrl+C'
+            print('\n>>> 收到 Ctrl+C，结束采集', file=sys.stderr)
         finally:
+            if proc.poll() is None:
+                try:
+                    os.write(master_fd, b'\x1d')  # Ctrl+]：monitor 的正常退出键
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
             os.close(master_fd)
 
     with open(out, 'r', errors='replace') as fh:
         text = fh.read()
     count = sum(1 for line in text.splitlines() if line.startswith('[SPI]'))
-    segs = list(dict.fromkeys(re.findall(r'==\s*(F\d+|P\d+|CAPTURE DONE)', text)))
-    print('>>> 采集完成: %d 条 [SPI]，段落: %s' % (count, ' '.join(segs) if segs else '无'))
+    segs = list(dict.fromkeys(re.findall(r'==\s*(F\d+|P\d+|G\d+|CAPTURE DONE)', text)))
+    print('>>> 采集结束（%s）: %d 条 [SPI]，段落: %s' %
+          (stop_reason, count, ' '.join(segs) if segs else '无'))
 
     if count == 0:
         print('spi-diff: 没有采到 [SPI] 行，确认固件 trace 宏已打开', file=sys.stderr)
@@ -228,7 +263,8 @@ def main():
     p_cap = sub.add_parser('capture', help='编译+烧录一个 ESP-IDF 工程并采集下发序列')
     p_cap.add_argument('project', help='ESP-IDF 工程目录')
     p_cap.add_argument('out', help='输出日志路径')
-    p_cap.add_argument('--seconds', type=int, default=60, help='采集秒数，默认 60')
+    p_cap.add_argument('--seconds', type=int, default=60,
+                       help='最长采集秒数，默认 60；检测到 CAPTURE DONE 或 Ctrl+C 会提前结束')
     p_cap.add_argument('--port', default='/dev/ttyACM0', help='串口，默认 /dev/ttyACM0')
 
     p_diff = sub.add_parser('diff', help='对比两份采集日志')

@@ -41,6 +41,7 @@ static const epd_vs_set_t vs_pair_osc = {
     },
 };
 
+#if CONFIG_EPAPER_ENABLE_PARTIAL || CONFIG_EPAPER_ENABLE_GRAY
 /* 4 行差分， LUT0 / LUT3 的组 1 清零 */
 static const epd_vs_set_t vs_quad_hold = {
     .lut = {
@@ -66,6 +67,7 @@ static const epd_vs_set_t vs_quad_hold = {
         }},
     },
 };
+#endif /* CONFIG_EPAPER_ENABLE_PARTIAL || CONFIG_EPAPER_ENABLE_GRAY */
 
 /* 组 1 的 rp=2 使中间振荡重复，TP 合计 56 帧 */
 static const epd_grp_set_t grp_56 = {
@@ -76,6 +78,7 @@ static const epd_grp_set_t grp_56 = {
     },
 };
 
+#if CONFIG_EPAPER_ENABLE_PARTIAL || CONFIG_EPAPER_ENABLE_GRAY
 /* partial 的 TP 由 menuconfig 的档位决定：g1.tp_a 恒为 1，其余随档位变 */
 #if defined(CONFIG_EPAPER_PARTIAL_FRAMES_2)
 static const epd_grp_set_t grp_partial = {
@@ -106,6 +109,7 @@ static const epd_grp_set_t grp_partial = {
     },
 };
 #endif
+#endif /* CONFIG_EPAPER_ENABLE_PARTIAL || CONFIG_EPAPER_ENABLE_GRAY */
 
 /* VCOM = -0.8V */
 static const epd_volt_t volt_vcom_08 = {
@@ -121,7 +125,8 @@ static const epd_volt_t volt_vcom_08 = {
     .vcom = 0x20,
 };
 
-/* VCOM = -1.0V；两项差别只有 vcom 与 vsh2，而 vsh2 未被两条 LUT 的任何相位使用 */
+#if CONFIG_EPAPER_ENABLE_PARTIAL || CONFIG_EPAPER_ENABLE_GRAY
+/* VCOM = -1.0V；PARTIAL 与 GRAY 共用（同波形、同电压，FR 统一为 2） */
 static const epd_volt_t volt_vcom_10 = {
     .fr = {EPD_FR_PAIR(2, 2), EPD_FR_PAIR(2, 2), EPD_FR_PAIR(2, 2), EPD_FR_PAIR(2, 2),
            EPD_FR_PAIR(2, 2), EPD_FR_PAIR(2, 2)},
@@ -134,6 +139,7 @@ static const epd_volt_t volt_vcom_10 = {
     .vsl = 0x32,
     .vcom = 0x28,
 };
+#endif /* CONFIG_EPAPER_ENABLE_PARTIAL || CONFIG_EPAPER_ENABLE_GRAY */
 
 const epd_panel_desc_t epd_panel_gdey0154d67 = {
     .name = "GDEY0154D67",
@@ -159,6 +165,16 @@ const epd_panel_desc_t epd_panel_gdey0154d67 = {
         .border = SSD16XX_BORDER_LUT(1),
         .mode = EPD_REFRESH_FULL,
     },
+    .wave[EPD_REFRESH_FULL_OTP] = {
+        .name = "otp_full",
+        .vs = NULL,
+        .grp = NULL,
+        .volt = NULL,
+        .update_ctrl = SSD16XX_CTRL2_OTP_FULL,
+        .border = SSD16XX_BORDER_LUT(1),
+        .mode = EPD_REFRESH_FULL_OTP,
+    },
+#if CONFIG_EPAPER_ENABLE_PARTIAL
     .wave[EPD_REFRESH_PARTIAL] = {
         .name = "quad_hold",
         .vs = &vs_quad_hold,
@@ -169,4 +185,27 @@ const epd_panel_desc_t epd_panel_gdey0154d67 = {
         .border = SSD16XX_BORDER_VCOM,
         .mode = EPD_REFRESH_PARTIAL,
     },
+    .wave[EPD_REFRESH_PARTIAL_OTP] = {
+        .name = "otp_partial",
+        .vs = NULL,
+        .grp = NULL,
+        .volt = NULL,
+        .update_ctrl = SSD16XX_CTRL2_OTP_PARTIAL,
+        .border = SSD16XX_BORDER_VCOM,
+        .mode = EPD_REFRESH_PARTIAL_OTP,
+    },
+#endif /* CONFIG_EPAPER_ENABLE_PARTIAL */
+#if CONFIG_EPAPER_ENABLE_GRAY
+    .wave[EPD_REFRESH_GRAY] = {
+        .name = "quad_gray",
+        .vs = &vs_quad_hold,
+        .grp = &grp_partial,
+        .volt = &volt_vcom_10,
+        .update_ctrl = SSD16XX_CTRL2_SELECT_M2 | SSD16XX_CTRL2_DISPLAY,
+        .border = SSD16XX_BORDER_VCOM,
+        .mode = EPD_REFRESH_GRAY,
+    },
+
+    .gray_dose = EPD_GRAY_DOSE_DEFAULT,
+#endif /* CONFIG_EPAPER_ENABLE_GRAY */
 };
