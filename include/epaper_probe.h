@@ -27,14 +27,11 @@ typedef enum {
 
 /** 一次刷新的快照 */
 typedef struct {
-    const char *wave;     /**< 波形标识，取自 `epd_wave_t.name`；NULL 表示未选波形 */
-    int tp_sum;           /**< TP 合计帧数；OTP 波形无表，为 0 */
-    uint8_t update_ctrl;  /**< → 0x22 */
-    uint8_t border;       /**< → 0x3C */
-    uint32_t duration_us; /**< 控制器激活到 BUSY 释放的实测耗时 */
+    const epd_wave_t *wave; /**< 波形指针；NULL 表示未选波形 */
+    uint32_t duration_us;   /**< 控制器激活到 BUSY 释放的实测耗时 */
     uint32_t stage_us[EPD_PROBE_STAGE_COUNT]; /**< 各段耗时，下标见 `epd_probe_stage_t` */
-    uint32_t combo[4];    /**< 平面组合计数，下标 = (0x26 位 << 1) | 0x24 位 */
-    uint32_t bits;        /**< 统计的 bit 总数 = fb_size * 8，含每行末尾的填充位 */
+    uint32_t combo[4];      /**< 平面组合计数，下标 = (0x26 位 << 1) | 0x24 位 */
+    uint32_t bits;          /**< 统计的 bit 总数 = fb_size * 8，含每行末尾的填充位 */
 } epd_probe_refresh_t;
 
 /** 累计计数 */
@@ -42,7 +39,7 @@ typedef struct {
     uint32_t refresh;         /**< 完成的刷新次数 */
     uint32_t bytes;           /**< 写两个平面的 SPI 字节总数 */
     uint32_t busy_timeout;    /**< BUSY 等待超时次数 */
-    uint32_t spi_err;         /**< 平面写入失败次数 */
+    uint32_t spi_err;         /**< SPI 命令/平面写入失败次数 */
     uint32_t invalid_arg;     /**< 参数校验失败次数 */
     epd_probe_refresh_t last; /**< 最近一次刷新 */
 } epd_probe_stats_t;
@@ -92,11 +89,18 @@ void epd_probe_timing_lap(epd_probe_stage_t stage);
 #define epd_probe_lap_begin() epd_probe_timing_lap_begin()
 /** 结算上一段耗时记到 `stage_us[stage]`，并开始计下一段 */
 #define epd_probe_lap(s)      epd_probe_timing_lap(s)
+/** 组合统计阶段：未启用 combo 时完全省略 */
+#if CONFIG_EPAPER_PROBE_COMBO
+#define epd_probe_lap_prepare() epd_probe_timing_lap(EPD_PROBE_STAGE_PREPARE)
 #else
-#define epd_probe_begin()     do { } while (0)
-#define epd_probe_end()       do { } while (0)
-#define epd_probe_lap_begin() do { } while (0)
-#define epd_probe_lap(s)      do { } while (0)
+#define epd_probe_lap_prepare() do { } while (0)
+#endif
+#else
+#define epd_probe_begin()        do { } while (0)
+#define epd_probe_end()          do { } while (0)
+#define epd_probe_lap_begin()    do { } while (0)
+#define epd_probe_lap(s)         do { } while (0)
+#define epd_probe_lap_prepare()  do { } while (0)
 #endif
 
 #if CONFIG_EPAPER_PROBE_DUMP

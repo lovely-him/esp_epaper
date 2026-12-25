@@ -1,5 +1,5 @@
 version: "3.0.0"
-description: "SSD1680 / SSD1681 e-paper driver for ESP-IDF with mask-based fast refresh and grayscale support."
+description: "SSD1680 / SSD1681 e-paper driver for ESP-IDF with unified 4-level mask-based fast refresh."
 url: "https://github.com/tuanpmt/esp_epaper"
 repository: "https://github.com/tuanpmt/esp_epaper.git"
 documentation: "https://github.com/tuanpmt/esp_epaper/blob/master/README.md"

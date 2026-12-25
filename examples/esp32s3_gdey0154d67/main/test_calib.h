@@ -8,7 +8,7 @@
 
 #include "epaper.h"
 
-/** CAL1 端点梯尺（推黑/推白、正反正反）+ CAL2 4×4 十二跃迁矩阵 */
+/** CAL1 端点梯尺（推黑/推白、正反正反）+ CAL1b 中心不变环带 */
 void test_calib_run(epd_device_t *dev);
 
 #endif /* _TEST_CALIB_H_ */

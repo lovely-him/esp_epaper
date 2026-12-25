@@ -1,99 +1,69 @@
 # video2epd
 
-> 推荐测试资源: (Bad Apple!!.mp4)[https://moriyashrine.org/media/bad-apple-mp4.8078/]
+把任意视频转成**统一的 2bpp EPD 画布帧序列**（200×200，每帧 10000 字节），供固件直接逐帧 `epd_draw_level_bitmap()` 播放。
 
-把视频转成墨水屏可直接播放的 1bpp 帧序列。
-
-按最短边居中裁剪成正方形，缩放到目标分辨率，二值化后按行打包。输出两份文件：
-
-- `<name>.bin` —— 裸帧数据，每帧 `ceil(W/8) * H` 字节，可直接写入 Flash 分区
-- `<name>_info.h` —— 帧数、尺寸、fps 常量，供固件包含
+- 只有一个格式：2bpp EPD 画布（K/D/L/W）
+- 只有一个模式参数：`--levels 2` 只输出黑/白两档，`--levels 4` 输出四级灰度
+- 画布帧大小、信息头字段、固件播放路径全部统一
+- 固定按 30 fps 抽帧；可存帧数由 **分区表自动计算**，不需要指定 `--max-bytes` 或固定时长
 
 ## 依赖
 
-系统级 `ffmpeg` 与 `ffprobe`（Debian/Ubuntu：`apt install ffmpeg`）。脚本本身只用 Python 标准库。
-
-## 参数
-
-| 参数 | 默认 | 说明 |
-| --- | --- | --- |
-| `<input>` | 必填 | 视频、GIF 或图片序列 |
-| `-o`, `--output` | 必填 | 输出 `.bin` 路径 |
-| `-r`, `--fps` | 必填 | 抽帧率 |
-| `-m`, `--max-bytes` | 必填 | 帧数据体积上限 |
-| `-w`, `--width` | 200 | 目标宽度 |
-| `-g`, `--height` | 200 | 目标高度 |
-| `-d`, `--dither` | `bayer4` | `bayer4` 或 `threshold` |
-
-`--max-bytes` 是硬上限：转换到达上限就停止，剩余时间轴丢弃，并在输出里报告截断了多少。上限该给多少由使用者按目标 Flash 分区自己算——工具不知道硬件布局。
-
-`--dither threshold` 适合纯线稿（黑底白线这类只有两级亮度的画面），`bayer4` 适合灰度或彩色素材。
-
-## 帧格式
-
-行优先，每字节 8 个像素，bit7 是每行最左的像素；`1` = 白，`0` = 黑。与 `epd_draw_bitmap()` 要求的输入一致，读进缓冲区可直接下发，不需转换。
+系统级 `ffmpeg`（Debian/Ubuntu：`apt install ffmpeg`）。脚本本身只用 Python 标准库。
 
 ## 用法
 
 ```sh
-# 200x200 面板，9 fps，上限 14 MB
-./video2epd.py "Bad Apple.mp4" -o ~/video/bad_apple.bin -r 9 -m 14600000
+# 二值画布（只使用 K/W 两档）→ video_bw 分区数据
+tools/video2epd/video2epd.py tools/video2epd/resource/Bad_Apple_480x360.mp4 --levels 2
 
-# 线稿类素材，12 fps，上限 800 KB（编进 app 分区）
-./video2epd.py lineart.mp4 -o out.bin -r 12 -m 800000 -d threshold
+# 4 级灰度画布（K/D/L/W）→ video_gray 分区数据
+tools/video2epd/video2epd.py tools/video2epd/resource/"only my railgun 1920x1080.mp4" --levels 4
 ```
 
-输出示例：
+参数只有：
 
+| 参数 | 说明 |
+| --- | --- |
+| `<input>` | 输入视频、GIF 或图片序列 |
+| `--levels 2\|4` | 2=仅黑/白(K/W)；4=四级灰度(K/D/L/W) |
+
+画面按最短边居中裁剪成正方形后缩放到 200×200；不抖动，直接量化到目标档位。
+
+## 自动容量
+
+工具读取 `examples/esp32s3_gdey0154d67/partitions.csv`，按模式选择分区并自动计算最多可存帧数：
+
+| 模式 | 分区 | 每帧字节 | 分区大小 | 最多帧数 | 30 fps 时长 |
+|---|---|---:|---:|---:|---:|
+| `--levels 2` | `video_bw` | 10000 | 0x6F8000（7,307,264 B） | 730 帧 | 24.33 s |
+| `--levels 4` | `video_gray` | 10000 | 0x6F8000（7,307,264 B） | 730 帧 | 24.33 s |
+
+源视频短于容量时全部转换；长于容量时自动截到刚好装满分区。
+
+## 输出
+
+```text
+examples/esp32s3_gdey0154d67/video/
+├── video_bw.bin         二值画布裸帧数据
+├── video_bw_info.h      VIDEO_BW_* 常量头
+├── video_gray.bin       灰度画布裸帧数据
+└── video_gray_info.h    VIDEO_GRAY_* 常量头
 ```
-输出      /home/user/video/bad_apple.bin
-帧数      2876 帧（每帧 5000 字节）
-体积      13.71 MB
-时间轴    319.6 秒 @ 9 fps
-头文件    /home/user/video/bad_apple_info.h
-```
 
-体积超限时会多一行 `已截断`，给出原片时长与保留时长。
+帧格式与 `epd_draw_level_bitmap()` 完全一致：每像素 2 bit，K/D/L/W = 0/1/2/3，每字节 4 像素，最左像素占 bit7:6，行宽 50 字节，每帧 10000 字节。
 
-## 与固件的配合
+## 烧录
 
-`examples/esp32s3_gdey0154d67` 把视频相关文件集中在 `video/`：
-
-```
-video/
-├── video.bin        帧数据，烧进 video 分区，不进仓库
-└── video_info.h     常量头，随源码提交
-```
-
-让工具直接输出到该目录，两个文件自然同处：
-
-```sh
-./video2epd.py movie.mp4 -o ../../examples/esp32s3_gdey0154d67/video/video.bin \
-  -r 9 -m 14600000
-```
-
-`video` 分区（偏移 `0x210000`，13.94 MB）通过 `esptool_py_flash_to_partition()`
-挂在 `flash` 目标上，烧录只需：
+`examples/esp32s3_gdey0154d67/CMakeLists.txt` 会在两个 `.bin` 存在时分别把
+`video_bw.bin` / `video_gray.bin` 写入 `video_bw` / `video_gray` 分区，随：
 
 ```sh
 idf.py flash
 ```
 
-数据放在别处时用 CMake 变量覆盖：
+一起烧录。分区未写入时内容为 `0xFF`，播放端无法把它与合法画面区分。
 
-```sh
-idf.py -DEPD_VIDEO_BIN=/path/to/video.bin flash
-```
+## 播放速度
 
-该变量会缓存进 `build/CMakeCache.txt`。要恢复默认值就删掉 `build/` 重新构建，
-**不要手改缓存文件**——它的内部索引与行内容是一体的，删行会让 CMake 解析失败。
-
-`main/CMakeLists.txt` 已把 `../video` 加入 include 路径，`video_info.h` 无需再拷到
-`main/`。缺少该头文件时视频段整体跳过，其余示例照常构建。
-
-**首次烧录必须带帧数据**：分区未写入时内容为 `0xFF`，播放端无法把它与"全白画面"
-区分开，只会安静地播一片白。
-
-## fps 与实播速度
-
-抽帧率只决定数据的**时间轴**，实际播放速度取决于屏幕能跑多快。示例不做限速：屏快于数据就加速播完，慢于数据就慢放。判断 fps 选得合不合适，先看固件里 BENCH 段报告的实际 FPS，再决定抽帧率，而不是反过来。
+30 fps 是数据时间轴与抽帧率，不代表屏幕能达到 30 FPS。固件不做限速，每读一帧就调用一次局部刷新状态机，实际播放速度取决于画面变化量和剂量推进，播放日志会打印实际 FPS。

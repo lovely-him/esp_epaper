@@ -144,5 +144,6 @@ tools/verify-wave/
 .github/prompts/
 .github/skills/
 .github/wiki/
+examples/*/image/
 examples/*/video/
 tools/video2epd/resource/

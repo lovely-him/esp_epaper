@@ -26,6 +26,8 @@
 
 /** 单次 transmit 的最大字节数；更大的块由实现自动切分 */
 #define EPD_SPI_CHUNK 4096
+/** 刷新 BUSY 等待默认超时 */
+#define EPD_SPI_BUSY_TIMEOUT_MS 4000u
 
 /** SPI 原语上下文。字段全部由 `epd_spi_init()` 填写。 */
 typedef struct {
@@ -60,10 +62,13 @@ esp_err_t epd_spi_cmd(epd_spi_t *spi, uint8_t cmd, const uint8_t *data, size_t l
 /** 硬复位：RST 拉低 10ms 后抬高 10ms。 */
 void epd_spi_reset(epd_spi_t *spi);
 
+/** 布防一次 BUSY 脉冲；在触发激活/复位命令后调用。 */
+void epd_spi_busy_arm(epd_spi_t *spi);
+
 /**
- * @brief 等待一次 BUSY 脉冲结束。
+ * @brief 等待已布防的 BUSY 脉冲结束。
  * @return 超时返回 `ESP_ERR_TIMEOUT`，否则 `ESP_OK`
  */
-esp_err_t epd_spi_wait_busy(epd_spi_t *spi, uint32_t timeout_ms);
+esp_err_t epd_spi_busy_wait(epd_spi_t *spi, uint32_t timeout_ms);
 
 #endif /* _EPAPER_SPI_H_ */

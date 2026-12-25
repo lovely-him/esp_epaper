@@ -135,45 +135,38 @@ typedef struct {
     uint8_t vcom;   /**< → 0x2C */
 } epd_volt_t;
 
-#if CONFIG_EPAPER_ENABLE_GRAY
-/** 灰度档位：2bpp 帧缓冲里的像素取值，也是灰度目标档 */
+/** 4 档灰阶：2bpp 帧缓冲里的像素取值，也是快刷目标档 */
 typedef enum {
-    EPD_GRAY_K = 0, /**< 黑 */
-    EPD_GRAY_D = 1, /**< 暗灰 */
-    EPD_GRAY_L = 2, /**< 亮灰 */
-    EPD_GRAY_W = 3, /**< 白 */
-    EPD_GRAY_SHADE_COUNT,
-} epd_gray_shade_t;
+    EPD_LEVEL_K = 0, /**< 黑 */
+    EPD_LEVEL_D = 1, /**< 暗灰 */
+    EPD_LEVEL_L = 2, /**< 亮灰 */
+    EPD_LEVEL_W = 3, /**< 白 */
+    EPD_LEVEL_COUNT,
+} epd_level_t;
 
 /**
- * 默认灰度 dose 表 [src][tgt]：K/D/L/W，单位 = 一次灰度扫描；
- * 非对角值来自 Kconfig（EPAPER_GRAY_DOSE_*），对角线固定 0。
- * 面板表若需要专属标定，直接填具体的 .gray_dose（优先级更高）。
+ * 默认 dose 表 [src][tgt]：K/D/L/W，单位 = 一次快刷扫描；
+ * 非对角值来自 Kconfig（EPAPER_DOSE_*），对角线固定 0。
  */
-#define EPD_GRAY_DOSE_DEFAULT                                            \
+#define EPD_DOSE_DEFAULT                                                 \
     {                                                                    \
-        {0, CONFIG_EPAPER_GRAY_DOSE_KD, CONFIG_EPAPER_GRAY_DOSE_KL,      \
-         CONFIG_EPAPER_GRAY_DOSE_KW},                                    \
-        {CONFIG_EPAPER_GRAY_DOSE_DK, 0, CONFIG_EPAPER_GRAY_DOSE_DL,      \
-         CONFIG_EPAPER_GRAY_DOSE_DW},                                    \
-        {CONFIG_EPAPER_GRAY_DOSE_LK, CONFIG_EPAPER_GRAY_DOSE_LD, 0,      \
-         CONFIG_EPAPER_GRAY_DOSE_LW},                                    \
-        {CONFIG_EPAPER_GRAY_DOSE_WK, CONFIG_EPAPER_GRAY_DOSE_WD,         \
-         CONFIG_EPAPER_GRAY_DOSE_WL, 0},                                 \
+        {0, CONFIG_EPAPER_DOSE_KD, CONFIG_EPAPER_DOSE_KL,                \
+         CONFIG_EPAPER_DOSE_KW},                                         \
+        {CONFIG_EPAPER_DOSE_DK, 0, CONFIG_EPAPER_DOSE_DL,                \
+         CONFIG_EPAPER_DOSE_DW},                                         \
+        {CONFIG_EPAPER_DOSE_LK, CONFIG_EPAPER_DOSE_LD, 0,                \
+         CONFIG_EPAPER_DOSE_LW},                                         \
+        {CONFIG_EPAPER_DOSE_WK, CONFIG_EPAPER_DOSE_WD,                   \
+         CONFIG_EPAPER_DOSE_WL, 0},                                      \
     }
-#endif /* CONFIG_EPAPER_ENABLE_GRAY */
+
 
 /** 刷新语义：驱动方向与目标档位。 */
 typedef enum {
     EPD_REFRESH_FULL = 0,       /**< 自建波形：双向推到饱和，一次到位 */
     EPD_REFRESH_FULL_OTP,       /**< 控制器 OTP 内建全刷波形（Mode 1） */
-#if CONFIG_EPAPER_ENABLE_PARTIAL
-    EPD_REFRESH_PARTIAL,        /**< 自建波形：单向逐帧推向目标，二值（K/W 两档） */
+    EPD_REFRESH_PARTIAL,        /**< 自建波形：统一 4 级快刷（K/D/L/W） */
     EPD_REFRESH_PARTIAL_OTP,    /**< 控制器 OTP 内建局刷波形（Mode 2） */
-#endif /* CONFIG_EPAPER_ENABLE_PARTIAL */
-#if CONFIG_EPAPER_ENABLE_GRAY
-    EPD_REFRESH_GRAY,           /**< 自建波形：单向逐帧推向目标，4 级灰度（K/D/L/W 四档） */
-#endif /* CONFIG_EPAPER_ENABLE_GRAY */
     EPD_REFRESH_MODE_COUNT,
     EPD_REFRESH_NONE = EPD_REFRESH_MODE_COUNT,
 } epd_refresh_mode_t;
@@ -181,11 +174,7 @@ typedef enum {
 /** 是否为控制器 OTP 内建波形模式（不使用自建 LUT 表）。 */
 static inline bool epd_refresh_is_otp(epd_refresh_mode_t mode)
 {
-    return mode == EPD_REFRESH_FULL_OTP
-#if CONFIG_EPAPER_ENABLE_PARTIAL
-           || mode == EPD_REFRESH_PARTIAL_OTP
-#endif /* CONFIG_EPAPER_ENABLE_PARTIAL */
-        ;
+    return mode == EPD_REFRESH_FULL_OTP || mode == EPD_REFRESH_PARTIAL_OTP;
 }
 
 /** 一套波形 = 电平 + 时间 + 电压 + 两条控制字节。 */
@@ -330,9 +319,7 @@ typedef struct {
     uint8_t temp_sensor;                        /**< → 0x18 */
     uint8_t booster[4];                         /**< → 0x0C；全 0 表示不下发 */
     epd_wave_t wave[EPD_REFRESH_MODE_COUNT];    /**< 按 epd_refresh_mode_t 索引；必填槽由 epd_init 校验 */
-#if CONFIG_EPAPER_ENABLE_GRAY
-    uint8_t gray_dose[EPD_GRAY_SHADE_COUNT][EPD_GRAY_SHADE_COUNT]; /**< 灰度 dose 表 [src][tgt] */
-#endif /* CONFIG_EPAPER_ENABLE_GRAY */
+    uint8_t dose[EPD_LEVEL_COUNT][EPD_LEVEL_COUNT]; /**< 快刷 dose 表 [src][tgt] */
 } epd_panel_desc_t;
 
 #endif /* _EPAPER_PANEL_H_ */

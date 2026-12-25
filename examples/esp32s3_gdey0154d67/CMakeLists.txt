@@ -7,9 +7,13 @@ set(IDF_TARGET "esp32s3")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(esp32s3_gdey0154d67)
 
-# 存在时随 flash 目标一起写进 video 分区；不存在则只烧固件
-set(EPD_VIDEO_BIN "${CMAKE_CURRENT_LIST_DIR}/video/video.bin" CACHE FILEPATH
-    "1bpp 帧数据（tools/video2epd 生成），默认取 video/video.bin")
-if(EXISTS "${EPD_VIDEO_BIN}")
-    esptool_py_flash_to_partition(flash "video" "${EPD_VIDEO_BIN}")
-endif()
+# 统一 2bpp 画布动画：存在时随 flash 写进对应分区，不存在则只烧固件
+foreach(_part video_bw video_gray)
+    string(TOUPPER "${_part}" _upper)
+    set(_var "EPD_${_upper}_BIN")
+    set(${_var} "${CMAKE_CURRENT_LIST_DIR}/video/${_part}.bin" CACHE FILEPATH
+        "${_part} 2bpp 画布帧数据（tools/video2epd 生成）")
+    if(EXISTS "${${_var}}")
+        esptool_py_flash_to_partition(flash "${_part}" "${${_var}}")
+    endif()
+endforeach()

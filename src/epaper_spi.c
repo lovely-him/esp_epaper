@@ -14,6 +14,8 @@
 
 #include "sdkconfig.h"
 
+#include "epaper_probe.h"
+
 static const char *TAG = "epd_spi";
 
 /* ── SPI 下发记录：只给对照实验用，关闭时完全编译掉 ──────────────
@@ -63,7 +65,7 @@ static void epd_trace_emit(bool is_cmd, uint8_t cmd, const uint8_t *p, size_t n)
 #endif /* CONFIG_EPAPER_SPI_TRACE */
 
 /*
- * 从进入 `epd_spi_wait_busy` 到 BUSY 真正拉高的上限。
+ * 从进入 `epd_spi_busy_wait` 到 BUSY 真正拉高的上限。
  *
  * 控制器收到 `0x20` 之后要过几百微秒才把 BUSY 拉高；等不到就说明这次操作本来就不产生脉冲
  * （如硬复位后的空窗），直接按空闲返回。
@@ -273,7 +275,17 @@ esp_err_t epd_spi_cmd(epd_spi_t *spi, uint8_t cmd, const uint8_t *data, size_t l
         EPD_TRACE_DATA(data, len);
         ret = tx(spi, data, len);
     }
+    if (ret != ESP_OK) {
+        EPD_PROBE_INC(spi_err);
+    }
     return ret;
+}
+
+static void busy_disarm(epd_spi_t *spi)
+{
+    portENTER_CRITICAL(&spi->busy_lock);
+    spi->busy_armed = false;
+    portEXIT_CRITICAL(&spi->busy_lock);
 }
 
 void epd_spi_reset(epd_spi_t *spi)
@@ -287,17 +299,51 @@ void epd_spi_reset(epd_spi_t *spi)
     vTaskDelay(pdMS_TO_TICKS(10));
     gpio_set_level((gpio_num_t)spi->pin_rst, 1);
     vTaskDelay(pdMS_TO_TICKS(20));
+
+    /* 硬复位后清掉旧的 BUSY 布防与残留信号，避免恢复时读到上一帧状态 */
+    portENTER_CRITICAL(&spi->busy_lock);
+    spi->busy_armed = false;
+    spi->busy_rise = false;
+    spi->busy_done = false;
+    portEXIT_CRITICAL(&spi->busy_lock);
+    if (spi->busy_rise_sem != NULL) {
+        xSemaphoreTake(spi->busy_rise_sem, 0);
+    }
+    if (spi->busy_done_sem != NULL) {
+        xSemaphoreTake(spi->busy_done_sem, 0);
+    }
 }
 
-esp_err_t epd_spi_wait_busy(epd_spi_t *spi, uint32_t timeout_ms)
+static esp_err_t busy_wait_done(epd_spi_t *spi, uint32_t timeout_ms)
 {
-    if (spi == NULL) {
+    /* 尚未见到忙电平：等上升沿。等不到说明这次操作不产生 BUSY 脉冲。 */
+    if (!spi->busy_rise &&
+        xSemaphoreTake(spi->busy_rise_sem, pdMS_TO_TICKS(EPD_BUSY_RISE_TIMEOUT_MS)) != pdTRUE) {
+        busy_disarm(spi);
         return ESP_OK;
+    }
+
+    /* 已见到忙电平：阻塞等待回落，期间 CPU 让给其他任务 */
+    if (xSemaphoreTake(spi->busy_done_sem, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+        busy_disarm(spi);
+        EPD_PROBE_INC(busy_timeout);
+        ESP_LOGE(TAG, "busy timeout after %lu ms", (unsigned long)timeout_ms);
+        return ESP_ERR_TIMEOUT;
+    }
+
+    busy_disarm(spi);
+    return ESP_OK;
+}
+
+void epd_spi_busy_arm(epd_spi_t *spi)
+{
+    if (spi == NULL || spi->busy_armed) {
+        return;
     }
 
     const int busy_level = spi->busy_active_high ? 1 : 0;
 
-    /* 清掉上一次残留的完成信号 */
+    /* 清掉上一次残留的完成信号并布防 */
     xSemaphoreTake(spi->busy_rise_sem, 0);
     xSemaphoreTake(spi->busy_done_sem, 0);
 
@@ -306,27 +352,12 @@ esp_err_t epd_spi_wait_busy(epd_spi_t *spi, uint32_t timeout_ms)
     spi->busy_done = false;
     spi->busy_armed = true;
     portEXIT_CRITICAL(&spi->busy_lock);
+}
 
-    /* 尚未见到忙电平：等上升沿。等不到说明这次操作不产生 BUSY 脉冲。 */
-    if (!spi->busy_rise &&
-        xSemaphoreTake(spi->busy_rise_sem, pdMS_TO_TICKS(EPD_BUSY_RISE_TIMEOUT_MS)) != pdTRUE) {
-        portENTER_CRITICAL(&spi->busy_lock);
-        spi->busy_armed = false;
-        portEXIT_CRITICAL(&spi->busy_lock);
+esp_err_t epd_spi_busy_wait(epd_spi_t *spi, uint32_t timeout_ms)
+{
+    if (spi == NULL || !spi->busy_armed) {
         return ESP_OK;
     }
-
-    /* 已见到忙电平：阻塞等待回落，期间 CPU 让给其他任务 */
-    if (xSemaphoreTake(spi->busy_done_sem, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
-        portENTER_CRITICAL(&spi->busy_lock);
-        spi->busy_armed = false;
-        portEXIT_CRITICAL(&spi->busy_lock);
-        ESP_LOGE(TAG, "busy timeout after %lu ms", (unsigned long)timeout_ms);
-        return ESP_ERR_TIMEOUT;
-    }
-
-    portENTER_CRITICAL(&spi->busy_lock);
-    spi->busy_armed = false;
-    portEXIT_CRITICAL(&spi->busy_lock);
-    return ESP_OK;
+    return busy_wait_done(spi, timeout_ms);
 }

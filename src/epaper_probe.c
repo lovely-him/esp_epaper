@@ -32,12 +32,7 @@ void epd_probe_reset(void)
 
 void epd_probe_meta(const epd_wave_t *wave)
 {
-    epd_probe_refresh_t *r = &g_epd_probe.last;
-
-    r->wave = (wave != NULL) ? wave->name : NULL;
-    r->tp_sum = epd_wave_tp_sum(wave);
-    r->update_ctrl = (wave != NULL) ? wave->update_ctrl : 0;
-    r->border = (wave != NULL) ? wave->border : 0;
+    g_epd_probe.last.wave = wave;
 }
 
 #endif /* CONFIG_EPAPER_PROBE_TIMING */
@@ -131,8 +126,11 @@ void epd_probe_dump(void)
              (unsigned long)g_epd_probe.invalid_arg);
 #endif
 #if CONFIG_EPAPER_PROBE_TIMING
+    const epd_wave_t *wave = r->wave;
     ESP_LOGI(TAG, "last  wave=%s tp=%d 0x22=0x%02X 0x3C=0x%02X dur=%lu.%03lums",
-             (r->wave != NULL) ? r->wave : "(none)", r->tp_sum, r->update_ctrl, r->border,
+             (wave != NULL && wave->name != NULL) ? wave->name : "(none)",
+             epd_wave_tp_sum(wave), (wave != NULL) ? wave->update_ctrl : 0,
+             (wave != NULL) ? wave->border : 0,
              (unsigned long)(r->duration_us / 1000u),
              (unsigned long)(r->duration_us % 1000u));
     ESP_LOGI(TAG, "stage mask=%lu plane=%lu prepare=%lu act=%lu budget=%lu us",

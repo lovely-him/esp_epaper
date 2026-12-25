@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""视频 → 1bpp 帧序列，供 esp_epaper 从 Flash 逐帧播放。
+"""视频 → 统一 2bpp EPD 画布帧序列（200x200，K/D/L/W，每帧 10000 字节）。
 
-ffmpeg 按最短边居中裁剪成正方形，缩放到面板分辨率后二值化并打包成 1bpp。
-输出为裸帧数据，每帧 `ceil(W/8) * H` 字节，不含头部；帧数与时序写进同目录的
-`<output>_info.h`，固件包含它即可。
-
-到达 `--max-bytes` 时停止并丢弃剩余时间轴。
+输入任意视频，只需 --levels 2|4：
+  2 = 只用 K/W 两档；4 = K/D/L/W 四档。
+输出路径与可存帧数由分区表自动决定，按 30 fps 自动填满对应分区。
 """
 
 from __future__ import annotations
@@ -16,194 +14,126 @@ import subprocess
 import sys
 from pathlib import Path
 
-# 4x4 Bayer 有序抖动矩阵，元素取值 0..15
-BAYER4 = (
-    (0, 8, 2, 10),
-    (12, 4, 14, 6),
-    (3, 11, 1, 9),
-    (15, 7, 13, 5),
-)
+WIDTH = 200
+HEIGHT = 200
+FPS = 30
+FRAME_BYTES = ((WIDTH + 3) // 4) * HEIGHT
+RAW_BYTES = WIDTH * HEIGHT
 
-# 1bpp 里 1 = 白（与 epd_draw_bitmap 的约定一致）
-WHITE_LEVEL = 128
+ROOT = Path(__file__).resolve().parents[2]
+PARTITIONS = ROOT / "examples/esp32s3_gdey0154d67/partitions.csv"
+VIDEO_DIR = ROOT / "examples/esp32s3_gdey0154d67/video"
+MODES = {
+    2: ("video_bw", "VIDEO_BW"),
+    4: ("video_gray", "VIDEO_GRAY"),
+}
 
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="视频转 1bpp 帧序列（每帧行优先打包，bit1 = 白）",
+        description="视频转统一 2bpp EPD 画布帧（200x200，自动按分区容量填满）",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("input", type=Path, help="视频 / GIF / 图片序列")
-    p.add_argument("-o", "--output", type=Path, required=True, help="输出 .bin 路径")
-    p.add_argument("-r", "--fps", type=int, required=True, help="抽帧率")
-    p.add_argument("-m", "--max-bytes", type=int, required=True, help="帧数据体积上限")
-    p.add_argument("-w", "--width", type=int, default=200, help="目标宽度")
-    p.add_argument("-g", "--height", type=int, default=200, help="目标高度")
-    p.add_argument(
-        "-d",
-        "--dither",
-        choices=("bayer4", "threshold"),
-        default="bayer4",
-        help="二值化方式：bayer4 适合灰度/彩色，threshold 适合纯线稿",
-    )
+    p.add_argument("--levels", type=int, choices=(2, 4), required=True,
+                   help="2=仅黑白(K/W)，4=四级灰度(K/D/L/W)")
     return p.parse_args()
 
 
-def require_tool(name: str) -> str:
-    exe = shutil.which(name)
-    if exe is None:
-        sys.exit("video2epd: 找不到 %s，请先安装（Debian/Ubuntu: apt install ffmpeg）" % name)
-    return exe
+def find_partition_size(name: str) -> int:
+    for line in PARTITIONS.read_text(encoding="utf-8").splitlines():
+        fields = [f.strip() for f in line.split("#", 1)[0].split(",")]
+        if len(fields) >= 5 and fields[0] == name:
+            return int(fields[4], 0)
+    sys.exit("video2epd: 分区表中找不到 %s" % name)
 
 
-def probe_duration(ffprobe: str, path: Path) -> float:
-    result = subprocess.run(
-        [
-            ffprobe,
-            "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            str(path),
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    try:
-        return float(result.stdout.strip())
-    except ValueError:
-        sys.exit("video2epd: 读不出视频时长：%r" % result.stdout.strip())
+def build_lut(levels: int) -> bytes:
+    if levels == 2:
+        return bytes(3 if g >= 128 else 0 for g in range(256))
+    return bytes((g * 3 + 127) // 255 for g in range(256))
 
 
-def gray_to_1bpp(gray: bytes, width: int, height: int, dither: str) -> bytes:
-    stride = (width + 7) // 8
-    out = bytearray(stride * height)
-
-    if dither == "threshold":
-        for y in range(height):
-            base = y * stride
-            row = gray[y * width:(y + 1) * width]
-            for x, level in enumerate(row):
-                if level >= WHITE_LEVEL:
-                    out[base + (x >> 3)] |= 0x80 >> (x & 7)
-        return bytes(out)
-
-    # bayer4：阈值 = (矩阵值 * 16) + 8，落在 8..248，覆盖整段灰度
-    for y in range(height):
-        base = y * stride
-        matrix_row = BAYER4[y & 3]
-        row_off = y * width
-        for x in range(width):
-            if gray[row_off + x] >= matrix_row[x & 3] * 16 + 8:
-                out[base + (x >> 3)] |= 0x80 >> (x & 7)
+def pack_frame(gray: bytes, lut: bytes) -> bytes:
+    out = bytearray(FRAME_BYTES)
+    stride = WIDTH // 4
+    for y in range(HEIGHT):
+        src = y * WIDTH
+        dst = y * stride
+        for x in range(0, WIDTH, 4):
+            out[dst + x // 4] = (
+                (lut[gray[src + x]] << 6)
+                | (lut[gray[src + x + 1]] << 4)
+                | (lut[gray[src + x + 2]] << 2)
+                | lut[gray[src + x + 3]]
+            )
     return bytes(out)
 
 
-def write_info_header(path: Path, width: int, height: int, fps: int, frames: int) -> None:
+def write_info(path: Path, macro: str, frames: int) -> None:
     path.write_text(
         "/* 由 tools/video2epd 生成，请勿手工编辑 */\n"
-        "#ifndef _VIDEO_INFO_H_\n"
-        "#define _VIDEO_INFO_H_\n"
-        "\n"
-        "#define VIDEO_WIDTH       %d\n"
-        "#define VIDEO_HEIGHT      %d\n"
-        "#define VIDEO_FPS         %d\n"
-        "#define VIDEO_FRAME_COUNT %d\n"
-        "#define VIDEO_FRAME_BYTES ((VIDEO_WIDTH + 7) / 8 * VIDEO_HEIGHT)\n"
-        "\n"
-        "#endif /* _VIDEO_INFO_H_ */\n"
-        % (width, height, fps, frames),
+        f"#ifndef _{macro}_INFO_H_\n"
+        f"#define _{macro}_INFO_H_\n\n"
+        f"#define {macro}_WIDTH {WIDTH}\n"
+        f"#define {macro}_HEIGHT {HEIGHT}\n"
+        f"#define {macro}_FPS {FPS}\n"
+        f"#define {macro}_FRAME_COUNT {frames}\n"
+        f"#define {macro}_FRAME_BYTES ((({macro}_WIDTH + 3) / 4) * {macro}_HEIGHT)\n\n"
+        "#endif\n",
         encoding="utf-8",
     )
 
 
 def main() -> int:
     args = parse_args()
-
     if not args.input.exists():
         sys.exit("video2epd: 输入不存在：%s" % args.input)
-    if args.fps <= 0:
-        sys.exit("video2epd: --fps 必须为正")
-    if args.width <= 0 or args.height <= 0:
-        sys.exit("video2epd: 尺寸必须为正")
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        sys.exit("video2epd: 找不到 ffmpeg，请先安装（Debian/Ubuntu: apt install ffmpeg）")
 
-    ffmpeg = require_tool("ffmpeg")
-    ffprobe = require_tool("ffprobe")
-    duration = probe_duration(ffprobe, args.input)
-
-    frame_bytes = ((args.width + 7) // 8) * args.height
-    max_frames = args.max_bytes // frame_bytes
+    part_name, macro = MODES[args.levels]
+    max_frames = find_partition_size(part_name) // FRAME_BYTES
     if max_frames <= 0:
-        sys.exit(
-            "video2epd: --max-bytes %d 装不下一帧（每帧 %d 字节）"
-            % (args.max_bytes, frame_bytes)
-        )
+        sys.exit("video2epd: %s 分区装不下一帧" % part_name)
 
-    # 按最短边居中裁成正方形；逗号在 filtergraph 里是分隔符，用引号保护
-    vf = (
-        "crop='min(iw,ih)':'min(iw,ih)',"
-        "scale=%d:%d:flags=area" % (args.width, args.height)
-    )
-    # 用 -t 限定输出时长，让 ffmpeg 自己收尾，避免提前关闭管道触发 broken pipe
-    clip_seconds = max_frames / float(args.fps)
+    VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = VIDEO_DIR / (part_name + ".bin")
+    info_path = VIDEO_DIR / (part_name + "_info.h")
+    vf = "crop='min(iw,ih)':'min(iw,ih)',scale=%d:%d:flags=area" % (WIDTH, HEIGHT)
     cmd = [
-        ffmpeg,
-        "-v", "error",
-        "-i", str(args.input),
-        "-vf", vf,
-        "-pix_fmt", "gray",
-        "-r", str(args.fps),
-        "-t", "%.6f" % clip_seconds,
-        "-f", "rawvideo",
-        "pipe:1",
+        ffmpeg, "-v", "error", "-i", str(args.input), "-vf", vf,
+        "-pix_fmt", "gray", "-r", str(FPS), "-frames:v", str(max_frames),
+        "-f", "rawvideo", "pipe:1",
     ]
-
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    raw_frame_size = args.width * args.height
-    frames = 0
-    written = 0
-
+    lut = build_lut(args.levels)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     assert proc.stdout is not None
-    truncated_early = False
+    frames = 0
     try:
-        with args.output.open("wb") as out:
+        with out_path.open("wb") as out:
             while frames < max_frames:
-                gray = proc.stdout.read(raw_frame_size)
-                if len(gray) < raw_frame_size:
+                gray = proc.stdout.read(RAW_BYTES)
+                if len(gray) < RAW_BYTES:
                     break
-                out.write(gray_to_1bpp(gray, args.width, args.height, args.dither))
+                out.write(pack_frame(gray, lut))
                 frames += 1
-                written += frame_bytes
-                if frames % 100 == 0:
-                    print("  ... %d 帧 / %.1f MB" % (frames, written / 1048576.0))
-            else:
-                # 达到上限而 ffmpeg 可能还有帧，主动收尾
-                truncated_early = True
     finally:
         proc.stdout.close()
-        if truncated_early:
-            proc.kill()
         proc.wait()
 
     if frames == 0:
-        sys.exit("video2epd: 没有取到任何帧，检查输入或 --fps")
-
-    info_path = args.output.with_name(args.output.stem + "_info.h")
-    write_info_header(info_path, args.width, args.height, args.fps, frames)
-
-    clipped = frames >= max_frames
-    print()
-    print("输出      %s" % args.output)
-    print("帧数      %d 帧（每帧 %d 字节）" % (frames, frame_bytes))
-    print("体积      %.2f MB" % (written / 1048576.0))
-    print("时间轴    %.1f 秒 @ %d fps" % (frames / float(args.fps), args.fps))
-    if clipped:
-        print(
-            "已截断    到达 --max-bytes 上限，原片 %.1f 秒只保留了前 %.1f 秒"
-            % (duration, frames / float(args.fps))
-        )
+        sys.exit("video2epd: 没有取到任何帧，检查输入视频")
+    write_info(info_path, macro, frames)
+    written = frames * FRAME_BYTES
+    print("输出      %s" % out_path)
     print("头文件    %s" % info_path)
+    print("帧数      %d（每帧 %d 字节）" % (frames, FRAME_BYTES))
+    print("体积      %.2f MB / 分区上限 %.2f MB" % (written / 1048576.0,
+                                                   max_frames * FRAME_BYTES / 1048576.0))
+    print("时间轴    %.2f 秒 @ %d fps" % (frames / float(FPS), FPS))
+    print("状态      %s" % ("已自动填满分区" if frames >= max_frames else "源视频已结束，未填满分区"))
     return 0
 
 
