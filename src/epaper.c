@@ -21,14 +21,28 @@ static const char *TAG = "epaper";
 
 /* ── 内部辅助：参数校验 / 模式切换 / 平面写入 / 异步收尾 ──────── */
 
+/** 槽位是否实现了对应模式：OTP 看 update_ctrl，自建波形看三张表 */
+static bool wave_supported(const epd_wave_t *w, epd_refresh_mode_t mode)
+{
+    if (w == NULL || w->mode != mode) {
+        return false;
+    }
+    if (epd_refresh_is_otp(mode)) {
+        return w->update_ctrl != 0u;
+    }
+    return w->vs != NULL && w->grp != NULL && w->volt != NULL;
+}
+
 static esp_err_t validate_panel(const epd_panel_desc_t *panel)
 {
     for (unsigned m = 0; m < EPD_REFRESH_MODE_COUNT; m++) {
+        const epd_refresh_mode_t mode = (epd_refresh_mode_t)m;
         const epd_wave_t *w = &panel->wave[m];
-        const bool otp = epd_refresh_is_otp((epd_refresh_mode_t)m);
-        const bool ok = (w->mode == (epd_refresh_mode_t)m) &&
-                        (otp ? (w->update_ctrl != 0u)
-                             : (w->vs != NULL && w->grp != NULL && w->volt != NULL));
+        const bool otp = epd_refresh_is_otp(mode);
+        const bool unset_custom = !otp && w->vs == NULL && w->grp == NULL &&
+                                  w->volt == NULL && w->update_ctrl == 0u;
+        const bool ok = (w->mode == mode) &&
+                        (otp ? wave_supported(w, mode) : (unset_custom || wave_supported(w, mode)));
         if (!ok) {
             ESP_LOGE(TAG, "panel %s: invalid wave slot %u",
                      panel->name ? panel->name : "(null)", m);
@@ -293,6 +307,9 @@ esp_err_t epd_refresh(epd_device_t *dev, epd_refresh_mode_t mode, bool wait, boo
         EPD_PROBE_INC(invalid_arg);
         return ESP_ERR_INVALID_ARG;
     }
+    if (!wave_supported(&dev->panel->wave[mode], mode)) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
 
     esp_err_t ret = panel_ready(dev);
     if (ret != ESP_OK) {
@@ -378,6 +395,10 @@ esp_err_t epd_calib_push(epd_device_t *dev, const uint8_t *black_mask,
     if (dev == NULL || !dev->initialized || black_mask == NULL || white_mask == NULL) {
         EPD_PROBE_INC(invalid_arg);
         return ESP_ERR_INVALID_ARG;
+    }
+
+    if (!wave_supported(&dev->panel->wave[EPD_REFRESH_PARTIAL], EPD_REFRESH_PARTIAL)) {
+        return ESP_ERR_NOT_SUPPORTED;
     }
 
     for (size_t i = 0; i < dev->fb_size; i++) {

@@ -1,0 +1,7 @@
+# 16 MB Flash：factory 2 MB + video_bw + video_gray
+# Name,      Type, SubType, Offset,   Size,      Flags
+nvs,         data, nvs,     0x9000,   0x6000,
+phy_init,    data, phy,     0xF000,   0x1000,
+factory,     app,  factory, 0x10000,  0x200000,
+video_bw,    data, spiffs,  0x210000, 0x6F8000,
+video_gray,  data, spiffs,  0x908000, 0x6F8000,

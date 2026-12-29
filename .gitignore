@@ -146,4 +146,4 @@ tools/verify-wave/
 .github/wiki/
 examples/*/image/
 examples/*/video/
-tools/video2epd/resource/
+tools/*/resource/

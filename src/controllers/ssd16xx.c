@@ -119,6 +119,12 @@ static esp_err_t ssd16xx_init(epd_device_t *dev)
     if (ret != ESP_OK) {
         return ret;
     }
+    if (pd->update_ctrl_1[0] != 0u || pd->update_ctrl_1[1] != 0u) {
+        ret = cmd(dev, SSD16XX_CMD_UPDATE_CTRL_1, pd->update_ctrl_1, 2);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+    }
 
     /* booster 全 0 表示沿用控制器默认，不下发 */
     if (pd->booster[0] | pd->booster[1] | pd->booster[2] | pd->booster[3]) {

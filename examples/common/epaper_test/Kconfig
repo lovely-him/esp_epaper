@@ -1,0 +1,23 @@
+menu "ePaper shared example tests"
+    config EXAMPLE_TEST_FULL
+        bool "静态二值全刷：白 / 黑 / 方向标"
+        default n
+    config EXAMPLE_TEST_OTP
+        bool "OTP：全刷 + 静态 P 刷 + 条带扫掠"
+        default n
+    config EXAMPLE_TEST_PARTIAL
+        bool "静态二值快刷：网格写白黑 + 条带扫掠"
+        default n
+    config EXAMPLE_TEST_BENCH
+        bool "动态动画：混合移动 + 200 帧耗时"
+        default n
+    config EXAMPLE_TEST_GRAY
+        bool "静态灰度：四档 + 左右分屏 + 图片"
+        default n
+    config EXAMPLE_TEST_VIDEO
+        bool "视频动画：二值 + 灰度"
+        default n
+    config EXAMPLE_TEST_CALIB
+        bool "CAL：端点梯尺 + 中心环带"
+        default n
+endmenu

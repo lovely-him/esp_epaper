@@ -1,68 +1,55 @@
 /**
  * @file app_main.c
- * @brief GDEY0154D67 示例入口：按 Kconfig 单项开关选择测试段，
- *        按 F → P → GRAY(图+灰度动画) → bench → VIDEO_BW → CALIB → OTP 顺序执行。
+ * @brief GDEY0154D67 示例入口：共用测试套件 + 本示例可选资源。
  */
-
+#include <string.h>
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-
 #include "epaper.h"
-#include "epaper_probe.h"
+#include "epd_test.h"
 
-#include "test_common.h"
-#include "test_full.h"
-#include "test_partial.h"
-#include "test_gray.h"
-#include "test_calib.h"
+#if defined(__has_include)
+#if __has_include("gray_image.h")
+#include "gray_image.h"
+#define HAVE_GRAY_IMAGE 1
+#endif
+#if __has_include("video_bw_info.h")
+#include "video_bw_info.h"
+#define HAVE_VIDEO_BW 1
+#endif
+#if __has_include("video_gray_info.h")
+#include "video_gray_info.h"
+#define HAVE_VIDEO_GRAY 1
+#endif
+#endif
 
-static const char *TAG = TEST_TAG;
+static const char *TAG = "gdey";
 
 void app_main(void)
 {
     const epd_panel_desc_t *panel = epd_panel_find("GDEY0154D67");
-    if (panel == NULL) {
-        ESP_LOGE(TAG, "panel not registered");
-        return;
-    }
-
     epd_config_t cfg = EPD_CONFIG_ESP32S3_GDEY0154;
     epd_device_t *dev = NULL;
-    esp_err_t ret = epd_init(&dev, &cfg, panel);
+    epd_test_t test;
+    epd_test_assets_t a = {0};
+    esp_err_t ret = panel ? epd_init(&dev, &cfg, panel) : ESP_ERR_NOT_FOUND;
+    if (ret == ESP_OK) ret = epd_test_init(&test, dev, panel);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "epd_init failed: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "init: %s", esp_err_to_name(ret));
         return;
     }
-
-#if CONFIG_EXAMPLE_TEST_OTP
-    test_full_run(dev, EPD_REFRESH_FULL_OTP);
+#if defined(HAVE_GRAY_IMAGE)
+    EPD_TEST_SET_IMAGE(&a, gray_image, GRAY_IMAGE);
 #endif
-#if CONFIG_EXAMPLE_TEST_FULL
-    test_full_run(dev, EPD_REFRESH_FULL);
+#if defined(HAVE_VIDEO_BW)
+    EPD_TEST_ADD_VIDEO(&a, panel, "VIDEO[2]", "video_bw", VIDEO_BW, 2);
 #endif
-#if CONFIG_EXAMPLE_TEST_PARTIAL
-    test_partial_run(dev, EPD_REFRESH_PARTIAL);
+#if defined(HAVE_VIDEO_GRAY)
+    EPD_TEST_ADD_VIDEO(&a, panel, "VIDEO[4]", "video_gray", VIDEO_GRAY, 4);
 #endif
-#if CONFIG_EXAMPLE_TEST_BENCH
-    test_bench_run(dev, 200);
-#endif
-#if CONFIG_EXAMPLE_TEST_VIDEO
-    test_video_run(dev);
-#endif
-#if CONFIG_EXAMPLE_TEST_GRAY
-    test_gray_run(dev);
-#endif
-#if CONFIG_EXAMPLE_TEST_CALIB
-    test_calib_run(dev);
-#endif
-#if CONFIG_EXAMPLE_TEST_OTP
-    test_partial_run(dev, EPD_REFRESH_PARTIAL_OTP);
-    ESP_LOGI(TAG, "== partial_changes : %u ==", (unsigned)epd_partial_changes(dev));
-#endif
-
+    epd_test_run_all(&test, &a);
+    epd_test_free(&test);
     ESP_LOGI(TAG, "== CAPTURE DONE ==");
-    while (1) {
-        vTaskDelay(pdMS_TO_TICKS(10000));
-    }
+    while (1) vTaskDelay(pdMS_TO_TICKS(10000));
 }

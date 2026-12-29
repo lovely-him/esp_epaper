@@ -12,7 +12,7 @@ foreach(_part video_bw video_gray)
     string(TOUPPER "${_part}" _upper)
     set(_var "EPD_${_upper}_BIN")
     set(${_var} "${CMAKE_CURRENT_LIST_DIR}/video/${_part}.bin" CACHE FILEPATH
-        "${_part} 2bpp 画布帧数据（tools/video2epd 生成）")
+        "${_part} 2bpp 画布帧数据（tools/media2epd 生成）")
     if(EXISTS "${${_var}}")
         esptool_py_flash_to_partition(flash "${_part}" "${${_var}}")
     endif()

@@ -60,6 +60,10 @@
      SSD16XX_CTRL2_LOAD_LUT | SSD16XX_CTRL2_SELECT_M2 | SSD16XX_CTRL2_DISPLAY |         \
      SSD16XX_CTRL2_DIS_ANALOG | SSD16XX_CTRL2_DIS_CLK)
 
+/** OTP Mode 2 局刷但保持升压/时钟（GxEPD2_213_B74 / GxEPD2_213_GDEY0213B74 使用 0xFC） */
+#define SSD16XX_CTRL2_OTP_PARTIAL_KEEP                                                 \
+    (SSD16XX_CTRL2_OTP_PARTIAL & ~(SSD16XX_CTRL2_DIS_ANALOG | SSD16XX_CTRL2_DIS_CLK))
+
 /* ── 0x01 第 3 字节 · B[2:0] —— 手册 P24 ────────────────────────── */
 #define SSD16XX_SCAN_TB  (1u << 0) /**< 1 = 扫描 G199→G0（上下镜像） */
 #define SSD16XX_SCAN_SM  (1u << 1) /**< 1 = gate 交错顺序 */

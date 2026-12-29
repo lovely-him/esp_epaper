@@ -1,0 +1,5 @@
+dependencies:
+  esp_epaper:
+    path: "../../.."
+  epaper_test:
+    path: "../../common/epaper_test"

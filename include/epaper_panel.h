@@ -315,10 +315,11 @@ typedef struct {
     uint16_t width, height;                     /**< 逻辑像素，不要求 8 的倍数 */
     uint16_t mux;                               /**< → 0x01 的 (mux - 1) */
     uint8_t scan_dir;                           /**< → 0x01 第 3 字节 B[2:0]：GD/SM/TB，含面板固有极性 */
-    uint8_t entry_mode;                         /**< → 0x11 A[2:0]：AM + ID[1:0]；本项目取 0x03（逐行、X增、Y增） */
+    uint8_t entry_mode;                         /**< → 0x11 A[2:0]：AM + ID[1:0] */
     uint8_t temp_sensor;                        /**< → 0x18 */
     uint8_t booster[4];                         /**< → 0x0C；全 0 表示不下发 */
-    epd_wave_t wave[EPD_REFRESH_MODE_COUNT];    /**< 按 epd_refresh_mode_t 索引；必填槽由 epd_init 校验 */
+    uint8_t update_ctrl_1[2];                   /**< → 0x21；全 0 表示不下发 */
+    epd_wave_t wave[EPD_REFRESH_MODE_COUNT];    /**< 按 epd_refresh_mode_t 索引；未实现的槽位留空必须填 mode 标签、调用时报不支持 */
     uint8_t dose[EPD_LEVEL_COUNT][EPD_LEVEL_COUNT]; /**< 快刷 dose 表 [src][tgt] */
 } epd_panel_desc_t;
 

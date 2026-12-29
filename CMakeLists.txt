@@ -11,7 +11,8 @@ idf_component_register(
         "src/epaper_spi.c"
         "src/epaper_registry.c"
         "src/controllers/ssd16xx.c"
-        "src/panels/ssd16xx_panels.c"
+        "src/panels/gdey0154d67.c"
+        "src/panels/gdem0213b74wt.c"
     INCLUDE_DIRS
         "include"
     PRIV_INCLUDE_DIRS
